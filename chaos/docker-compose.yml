@@ -1,0 +1,78 @@
+# Redis primary + replica + 3 Sentinels for fault injection.
+# Fixed addresses let clients on the host map announced container IPs to published ports (natMap).
+name: turnway-chaos
+
+x-redis: &redis
+  image: redis:7-alpine
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 1s
+    timeout: 1s
+    retries: 30
+
+x-sentinel: &sentinel
+  image: redis:7-alpine
+  depends_on:
+    primary:
+      condition: service_healthy
+    replica:
+      condition: service_healthy
+  # Sentinel rewrites its config file, so it is generated into a writable path at start
+  command:
+    - sh
+    - -c
+    - >-
+      printf '%s\n'
+      'port 26379'
+      'sentinel monitor turnway 172.30.0.10 6379 2'
+      'sentinel down-after-milliseconds turnway 3000'
+      'sentinel failover-timeout turnway 10000'
+      'sentinel parallel-syncs turnway 1'
+      > /tmp/sentinel.conf && exec redis-sentinel /tmp/sentinel.conf
+  healthcheck:
+    test: ["CMD", "redis-cli", "-p", "26379", "ping"]
+    interval: 1s
+    timeout: 1s
+    retries: 30
+
+services:
+  primary:
+    <<: *redis
+    container_name: turnway-chaos-primary
+    command: [redis-server, --maxmemory-policy, noeviction, --appendonly, "yes", --appendfsync, everysec]
+    ports: ["127.0.0.1:6410:6379"]
+    networks: { chaos: { ipv4_address: 172.30.0.10 } }
+
+  replica:
+    <<: *redis
+    container_name: turnway-chaos-replica
+    command: [redis-server, --replicaof, 172.30.0.10, "6379", --maxmemory-policy, noeviction, --appendonly, "yes", --appendfsync, everysec]
+    depends_on:
+      primary:
+        condition: service_healthy
+    ports: ["127.0.0.1:6411:6379"]
+    networks: { chaos: { ipv4_address: 172.30.0.11 } }
+
+  sentinel-1:
+    <<: *sentinel
+    container_name: turnway-chaos-sentinel-1
+    ports: ["127.0.0.1:26410:26379"]
+    networks: { chaos: { ipv4_address: 172.30.0.21 } }
+
+  sentinel-2:
+    <<: *sentinel
+    container_name: turnway-chaos-sentinel-2
+    ports: ["127.0.0.1:26411:26379"]
+    networks: { chaos: { ipv4_address: 172.30.0.22 } }
+
+  sentinel-3:
+    <<: *sentinel
+    container_name: turnway-chaos-sentinel-3
+    ports: ["127.0.0.1:26412:26379"]
+    networks: { chaos: { ipv4_address: 172.30.0.23 } }
+
+networks:
+  chaos:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
