@@ -11,6 +11,7 @@ import {
   REDIS_URL,
   sleep,
   TEST_ROOM_ID,
+  specOf,
   testRoom,
   waitForReady,
   type Harness,
@@ -87,7 +88,7 @@ describe('Phase 04 — admission verification', () => {
     const second = await harness.service.assertAdmitted(TEST_ROOM_ID, 'user-1', pass.passId);
 
     expect(second.expiresAt).toBe(first.expiresAt);
-    expect((await harness.service.stats(TEST_ROOM_ID)).admitted).toBe(1);
+    expect((await harness.service.status(TEST_ROOM_ID)).admitted).toBe(1);
   });
 
   it('runs the whole flow from join to leave through service calls alone', async () => {
@@ -116,7 +117,7 @@ describe('Phase 04 — admission verification', () => {
     await expect(
       harness.service.assertAdmitted(TEST_ROOM_ID, 'user-1', pass.passId),
     ).rejects.toBeInstanceOf(NotAdmittedError);
-    expect((await harness.service.stats(TEST_ROOM_ID)).admitted).toBe(0);
+    expect((await harness.service.status(TEST_ROOM_ID)).admitted).toBe(0);
   });
 });
 
@@ -124,7 +125,7 @@ describe('Phase 04 — room and owner isolation', () => {
   let harness: Harness;
 
   beforeEach(async () => {
-    harness = await createHarness({ rooms: [testRoom(), testRoom({ roomId: 'other-room' })] });
+    harness = await createHarness({ spec: specOf([testRoom(), testRoom({ roomId: 'other-room' })]) });
   });
 
   afterEach(async () => {
@@ -157,7 +158,7 @@ describe('Phase 04 — room and owner isolation', () => {
 
 describe('Phase 04 — verifying expired sessions', () => {
   it('blocks an admitted session past its expiry even before cleanup', async () => {
-    const harness = await createHarness({ rooms: [testRoom({ sessionTtlMs: 300 })] });
+    const harness = await createHarness({ spec: specOf([testRoom({ session: 300 })]) });
 
     try {
       const pass = await harness.service.join(TEST_ROOM_ID, 'user-1');

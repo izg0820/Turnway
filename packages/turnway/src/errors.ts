@@ -4,7 +4,8 @@ import type { WaitingRoomStatus } from './types/status';
 export type WaitingRoomErrorCode =
   | 'INVALID_ARGUMENT'
   | 'ROOM_NOT_REGISTERED'
-  | 'ROOM_CONFIG_CONFLICT'
+  | 'ROOM_DRAINING'
+  | 'GENERATION_CONFLICT'
   | 'PASS_NOT_FOUND'
   | 'PASS_OWNER_MISMATCH'
   | 'NOT_ADMITTED'
@@ -31,22 +32,31 @@ export class InvalidArgumentError extends WaitingRoomError {
   }
 }
 
-/** Room is not registered with the module */
+/** Room is not in the spec applied to Redis */
 export class RoomNotRegisteredError extends WaitingRoomError {
   constructor(roomId: string) {
-    super('ROOM_NOT_REGISTERED', `Waiting room "${roomId}" is not registered in this module.`, {
+    super('ROOM_NOT_REGISTERED', `Waiting room "${roomId}" is not in the applied spec.`, {
       roomId,
     });
   }
 }
 
-/** Init attempted with a config that differs from the one already applied in Redis */
-export class RoomConfigConflictError extends WaitingRoomError {
-  constructor(roomId: string, applied: Record<string, string>, incoming: Record<string, string>) {
+/** Room was removed from the spec and accepts no new joins while it drains */
+export class RoomDrainingError extends WaitingRoomError {
+  constructor(roomId: string) {
+    super('ROOM_DRAINING', `Waiting room "${roomId}" is draining and accepts no new joins.`, {
+      roomId,
+    });
+  }
+}
+
+/** A spec with the generation already applied in Redis but different rooms */
+export class GenerationConflictError extends WaitingRoomError {
+  constructor(generation: number, applied: string, incoming: string) {
     super(
-      'ROOM_CONFIG_CONFLICT',
-      `Waiting room "${roomId}" is already configured with different settings in Redis.`,
-      { roomId, applied, incoming },
+      'GENERATION_CONFLICT',
+      `Generation ${generation} is already applied with different rooms. Raise the generation to change them.`,
+      { generation, applied, incoming },
     );
   }
 }

@@ -1,8 +1,15 @@
-import { PassNotFoundError, PassOwnerMismatchError, WaitingRoomError } from '../errors';
+import {
+  PassNotFoundError,
+  PassOwnerMismatchError,
+  RoomDrainingError,
+  RoomNotRegisteredError,
+  WaitingRoomError,
+} from '../errors';
 import type {
   AdmittedStatus,
   ExpiredStatus,
   LeftStatus,
+  RoomPhase,
   WaitingRoomStatus,
   WaitingStatus,
 } from '../types/status';
@@ -25,40 +32,66 @@ export interface RawStatusPayload {
 export interface RawFailurePayload {
   ok: false;
   code: string;
-  /** Config already applied in Redis on a conflict */
-  current?: Record<string, string>;
+  /** Rooms body already applied, on GENERATION_CONFLICT */
+  applied?: string;
 }
 
 /** One admission run, as returned by promote.lua */
 export interface RawAdmissionPayload {
+  ok: true;
   admitted: number;
   expired: number;
   availableSlots: number;
+  removed: boolean;
 }
 
-/** Occupancy counts, as returned by stats.lua */
-export interface RawStatsPayload {
+/** Applied config and counts, as returned by status.lua */
+export interface RawRoomStatusPayload {
+  ok: true;
+  phase: RoomPhase;
+  generation: number;
+  observedGeneration: number;
+  capacity: number;
+  waitingTtlMs: number;
+  sessionTtlMs: number;
+  maxSessionDurationMs: number;
+  finishedRetentionMs: number;
   waiting: number;
   admitted: number;
   availableSlots: number;
 }
 
-/** Config registration result, as returned by register-config.lua */
-export interface RawConfigPayload {
+/**
+ * Apply result, as returned by apply.lua.
+ * cjson encodes an empty Lua table as `{}`, so `draining` may arrive as an object
+ */
+export interface RawApplyPayload {
+  ok: true;
   applied: boolean;
+  stale: boolean;
+  generation: number;
+  draining?: string[] | Record<string, never>;
 }
 
 /** Turn a failure payload into a domain error */
 export function failureToError(
   payload: RawFailurePayload,
-  context: { roomId: string; userId: string; passId?: string },
+  context: { roomId: string; userId?: string; passId?: string },
 ): WaitingRoomError {
+  if (payload.code === 'ROOM_NOT_REGISTERED') {
+    return new RoomNotRegisteredError(context.roomId);
+  }
+
+  if (payload.code === 'ROOM_DRAINING') {
+    return new RoomDrainingError(context.roomId);
+  }
+
   if (payload.code === 'PASS_NOT_FOUND') {
     return new PassNotFoundError(context.roomId, context.passId ?? '');
   }
 
   if (payload.code === 'PASS_OWNER_MISMATCH') {
-    return new PassOwnerMismatchError(context.roomId, context.passId ?? '', context.userId);
+    return new PassOwnerMismatchError(context.roomId, context.passId ?? '', context.userId ?? '');
   }
 
   return new WaitingRoomError('STORAGE_FAILURE', `Unexpected script failure: ${payload.code}`, {

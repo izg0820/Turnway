@@ -22,6 +22,7 @@ It is intended for ticket sales, course registration, limited product drops, and
 | Admission control | Admit users in order, up to the configured capacity |
 | Access verification | Verify that a user has been admitted before granting access |
 | Session lifecycle | Release capacity when users leave or their sessions expire |
+| Declarative rooms | Declare rooms in a YAML file; a higher `generation` updates running instances |
 
 ## How it works
 
@@ -56,8 +57,8 @@ See the [package README](packages/turnway/README.md) for setup, session settings
 
 ## Demo
 
-A NestJS app in `apps/demo` serves a browser page over the module, with capacity 2 and short
-TTLs for a local walkthrough. Each browser gets a signed cookie as its user ID, so use different
+A NestJS app in `apps/demo` serves a browser page over the module. Its room is declared in
+`apps/demo/rooms.yaml`, with capacity 2 and short TTLs for a local walkthrough. Each browser gets a signed cookie as its user ID, so use different
 browsers or profiles to act as different users; private windows of one browser share cookies.
 That anonymous cookie is a demo shortcut: in production, take `userId` from your authenticated
 session. The cookie secret is random per process, so a restart forgets every user unless

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertIdentifier, buildRoomKeys } from '../../src/redis/keys';
+import { assertIdentifier, buildRoomKeys, registryKey, specKey } from '../../src/redis/keys';
 import { InvalidArgumentError } from '../../src/errors';
 
 describe('buildRoomKeys', () => {
@@ -12,8 +12,14 @@ describe('buildRoomKeys', () => {
       waitingExpiry: 'wr:{room-a}:waiting-expiry',
       active: 'wr:{room-a}:active',
       config: 'wr:{room-a}:config',
+      registry: 'wr:rooms',
       prefix: 'wr:{room-a}:',
     });
+  });
+
+  it('keeps the spec and registry outside any room key space', () => {
+    expect(specKey('wr')).toBe('wr:spec');
+    expect(registryKey('wr')).toBe('wr:rooms');
   });
 
   it('keeps different rooms on separate key spaces', () => {

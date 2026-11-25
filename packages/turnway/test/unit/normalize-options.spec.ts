@@ -1,23 +1,42 @@
-import { describe, expect, it } from 'vitest';
-import { normalizeAdmission, normalizeOptions, normalizeRoom } from '../../src/config/normalize-options';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { normalizeAdmission, normalizeOptions } from '../../src/config/normalize-options';
+import { loadSpecFile, normalizeSpec, parseDuration } from '../../src/config/spec';
 import { InvalidArgumentError } from '../../src/errors';
 import type { TurnwayModuleOptions } from '../../src/types/options';
 
 function baseOptions(): TurnwayModuleOptions {
   return {
     redis: { url: 'redis://127.0.0.1:6399' },
-    rooms: [{ roomId: 'room-a', capacity: 5 }],
+    spec: { generation: 1, rooms: { 'room-a': { capacity: 5 } } },
   };
 }
 
-describe('normalizeRoom', () => {
+describe('parseDuration', () => {
+  it('reads unit strings and millisecond integers', () => {
+    expect(parseDuration('500ms', 'f', 1)).toBe(500);
+    expect(parseDuration('60s', 'f', 1)).toBe(60_000);
+    expect(parseDuration('10m', 'f', 1)).toBe(600_000);
+    expect(parseDuration('1h', 'f', 1)).toBe(3_600_000);
+    expect(parseDuration(250, 'f', 1)).toBe(250);
+    expect(parseDuration(undefined, 'f', 42)).toBe(42);
+  });
+
+  it('rejects unknown units, zero, fractions, and values past 7 days', () => {
+    for (const value of ['60x', '1.5s', 's', '0s', 0, -1, 1.5, '169h']) {
+      expect(() => parseDuration(value, 'f', 1)).toThrow(InvalidArgumentError);
+    }
+  });
+});
+
+describe('normalizeSpec', () => {
   it('fills defaults for optional timings', () => {
+    const spec = normalizeSpec({ generation: 1, rooms: { 'room-a': { capacity: 3 } } });
 
-    const room = { roomId: 'room-a', capacity: 3 };
-
-    const resolved = normalizeRoom(room);
-
-    expect(resolved).toEqual({
+    expect(spec.generation).toBe(1);
+    expect(spec.rooms.get('room-a')).toEqual({
       roomId: 'room-a',
       capacity: 3,
       waitingTtlMs: 60_000,
@@ -27,25 +46,88 @@ describe('normalizeRoom', () => {
     });
   });
 
-  it('rejects a roomId that would break key construction', () => {
-    expect(() => normalizeRoom({ roomId: 'room {a}', capacity: 1 })).toThrow(InvalidArgumentError);
-    expect(() => normalizeRoom({ roomId: '', capacity: 1 })).toThrow(InvalidArgumentError);
+  it('produces the same body regardless of declaration order', () => {
+    const a = normalizeSpec({ generation: 1, rooms: { a: { capacity: 1 }, b: { capacity: 2 } } });
+    const b = normalizeSpec({ generation: 1, rooms: { b: { capacity: 2 }, a: { capacity: 1 } } });
+
+    expect(a.body).toBe(b.body);
+    expect([...a.rooms.keys()]).toEqual(['a', 'b']);
   });
 
-  it('rejects a non-positive capacity', () => {
-    expect(() => normalizeRoom({ roomId: 'room-a', capacity: 0 })).toThrow(InvalidArgumentError);
-    expect(() => normalizeRoom({ roomId: 'room-a', capacity: 1.5 })).toThrow(InvalidArgumentError);
+  it('rejects a room id that would break key construction', () => {
+    expect(() => normalizeSpec({ generation: 1, rooms: { 'room {a}': { capacity: 1 } } })).toThrow(
+      InvalidArgumentError,
+    );
   });
 
-  it('rejects a max stay shorter than the session ttl', () => {
+  it('rejects a non-positive capacity or generation', () => {
+    expect(() => normalizeSpec({ generation: 1, rooms: { a: { capacity: 0 } } })).toThrow(
+      InvalidArgumentError,
+    );
+    expect(() => normalizeSpec({ generation: 0, rooms: { a: { capacity: 1 } } })).toThrow(
+      InvalidArgumentError,
+    );
+  });
+
+  it('rejects a max stay shorter than the session', () => {
     expect(() =>
-      normalizeRoom({
-        roomId: 'room-a',
-        capacity: 1,
-        sessionTtlMs: 10_000,
-        maxSessionDurationMs: 5_000,
-      }),
+      normalizeSpec({ generation: 1, rooms: { a: { capacity: 1, session: '10s', maxStay: '5s' } } }),
     ).toThrow(InvalidArgumentError);
+  });
+
+  it('rejects unknown fields so a typo does not fall back to a default', () => {
+    const error = (() => {
+      try {
+        normalizeSpec({ generation: 1, rooms: { a: { capacity: 1, waitng: '10s' } } });
+      } catch (caught) {
+        return caught;
+      }
+    })();
+
+    expect(error).toBeInstanceOf(InvalidArgumentError);
+    expect((error as InvalidArgumentError).details).toEqual({ field: 'rooms.a.waitng' });
+  });
+
+  it('requires at least one room', () => {
+    expect(() => normalizeSpec({ generation: 1, rooms: {} })).toThrow(InvalidArgumentError);
+  });
+});
+
+describe('loadSpecFile', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'turnway-spec-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  function file(name: string, text: string): string {
+    const path = join(dir, name);
+    writeFileSync(path, text);
+    return path;
+  }
+
+  it('loads a YAML spec', () => {
+    const path = file(
+      'rooms.yaml',
+      ['generation: 3', 'rooms:', '  ticket-sale:', '    capacity: 500', '    maxStay: 10m', ''].join(
+        '\n',
+      ),
+    );
+
+    const spec = loadSpecFile(path);
+
+    expect(spec.generation).toBe(3);
+    expect(spec.rooms.get('ticket-sale')).toMatchObject({
+      capacity: 500,
+      maxSessionDurationMs: 600_000,
+    });
+  });
+
+  it('reports the line of a YAML syntax error', () => {
+    const path = file('broken.yaml', ['generation: 1', 'rooms:', '  a: [capacity: 1', ''].join('\n'));
+
+    expect(() => loadSpecFile(path)).toThrow(/line \d+/);
+  });
+
+  it('fails on a missing file', () => {
+    expect(() => loadSpecFile(join(dir, 'missing.yaml'))).toThrow(InvalidArgumentError);
   });
 });
 
@@ -70,39 +152,23 @@ describe('normalizeAdmission', () => {
 });
 
 describe('normalizeOptions', () => {
-  it('indexes rooms by id', () => {
-    const resolved = normalizeOptions({
-      ...baseOptions(),
-      rooms: [
-        { roomId: 'room-a', capacity: 1 },
-        { roomId: 'room-b', capacity: 2 },
-      ],
-    });
+  it('resolves the spec and the key prefix', () => {
+    const resolved = normalizeOptions(baseOptions());
 
-    expect([...resolved.rooms.keys()]).toEqual(['room-a', 'room-b']);
+    expect([...resolved.spec.rooms.keys()]).toEqual(['room-a']);
     expect(resolved.keyPrefix).toBe('wr');
   });
 
-  it('rejects duplicate room ids', () => {
-    expect(() =>
-      normalizeOptions({
-        ...baseOptions(),
-        rooms: [
-          { roomId: 'room-a', capacity: 1 },
-          { roomId: 'room-a', capacity: 2 },
-        ],
-      }),
-    ).toThrow(InvalidArgumentError);
-  });
-
-  it('requires at least one room', () => {
-    expect(() => normalizeOptions({ ...baseOptions(), rooms: [] })).toThrow(InvalidArgumentError);
+  it('requires a spec', () => {
+    expect(() => normalizeOptions({ ...baseOptions(), spec: undefined as never })).toThrow(
+      InvalidArgumentError,
+    );
   });
 
   it('requires a redis connection source', () => {
-    expect(() =>
-      normalizeOptions({ ...baseOptions(), redis: {} as never }),
-    ).toThrow(InvalidArgumentError);
+    expect(() => normalizeOptions({ ...baseOptions(), redis: {} as never })).toThrow(
+      InvalidArgumentError,
+    );
   });
 
   it('rejects mixing an injected client with connection settings', () => {

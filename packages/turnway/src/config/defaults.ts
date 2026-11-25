@@ -7,6 +7,8 @@ export const DEFAULT_WAITING_TTL_MS = 60_000;
 export const DEFAULT_SESSION_TTL_MS = 60_000;
 export const DEFAULT_MAX_SESSION_DURATION_MS = 600_000;
 export const DEFAULT_FINISHED_RETENTION_MS = 60_000;
+/** Upper bound on any spec duration, so Redis expiry math stays well inside safe integers */
+export const MAX_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEFAULT_KEY_PREFIX = 'wr';
 
 /**

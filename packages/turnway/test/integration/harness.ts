@@ -4,22 +4,34 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { Redis } from 'ioredis';
 import { TurnwayModule } from '../../src/turnway.module';
 import { TurnwayService } from '../../src/turnway.service';
-import type { RoomOptions, TurnwayModuleOptions } from '../../src/types/options';
+import type { RoomSpec, TurnwayModuleOptions, TurnwaySpec } from '../../src/types/options';
 
 export const REDIS_URL = process.env.REDIS_URL ?? 'redis://127.0.0.1:6399';
 
 export const TEST_ROOM_ID = 'test-room';
 
+export interface TestRoom extends RoomSpec {
+  roomId: string;
+}
+
 /** Default room for integration tests. Short TTLs reproduce expiry boundaries quickly */
-export function testRoom(overrides: Partial<RoomOptions> = {}): RoomOptions {
+export function testRoom(overrides: Partial<TestRoom> = {}): TestRoom {
   return {
     roomId: TEST_ROOM_ID,
     capacity: 2,
-    waitingTtlMs: 2_000,
-    sessionTtlMs: 2_000,
-    maxSessionDurationMs: 10_000,
-    finishedRetentionMs: 2_000,
+    waiting: '2s',
+    session: '2s',
+    maxStay: '10s',
+    retention: '2s',
     ...overrides,
+  };
+}
+
+/** Build a spec from test rooms */
+export function specOf(rooms: TestRoom[], generation = 1): TurnwaySpec {
+  return {
+    generation,
+    rooms: Object.fromEntries(rooms.map(({ roomId, ...room }) => [roomId, room])),
   };
 }
 
@@ -42,7 +54,7 @@ export async function createHarness(
     imports: [
       TurnwayModule.forRoot({
         redis: { url: REDIS_URL },
-        rooms: [testRoom()],
+        spec: specOf([testRoom()]),
         keyPrefix,
         // The test drives promotion timing itself
         admission: { enabled: false, intervalMs: 50, batchSize: 10, expiryScanLimit: 50 },

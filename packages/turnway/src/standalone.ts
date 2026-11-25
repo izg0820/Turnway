@@ -22,8 +22,8 @@ export interface Turnway {
 /**
  * Create a waiting room service without NestJS.
  *
- * Registers room configuration and starts the worker if admission.enabled is true.
- * If configuration registration fails, closes the owned connection and rejects.
+ * Applies the spec and starts the worker if admission.enabled is true.
+ * If applying fails, closes the owned connection and rejects.
  */
 export async function createTurnway(options: TurnwayOptions): Promise<Turnway> {
   const resolved = normalizeOptions(options);
@@ -33,13 +33,13 @@ export async function createTurnway(options: TurnwayOptions): Promise<Turnway> {
   defineScripts(connection.client);
 
   const store = new TurnwayStore(connection.client, resolved.keyPrefix);
-  const runner = new AdmissionRunner(store, resolved.rooms, resolved.admission, logger);
+  const runner = new AdmissionRunner(store, resolved.spec, resolved.admission, logger);
   const runtime = new TurnwayRuntime(resolved, store, runner, connection, logger);
 
   await runtime.onModuleInit();
 
   return {
-    service: new TurnwayService(resolved, store, runner),
+    service: new TurnwayService(resolved, store, runner, logger),
     close: () => runtime.stop(),
   };
 }
@@ -49,32 +49,38 @@ export { createConsoleLogger } from './console-logger';
 
 export type {
   AdmissionOptions,
+  Duration,
   RedisConnectionOptions,
-  ResolvedRoomOptions,
+  ResolvedRoom,
+  ResolvedSpec,
   ResolvedTurnwayOptions,
-  RoomOptions,
+  RoomSpec,
+  TurnwaySpec,
   WaitingRoomLogger,
 } from './types/options';
 
 export type {
   AdmissionRunResult,
   AdmittedStatus,
+  ApplyResult,
   ExpiredStatus,
   LeftStatus,
+  RoomPhase,
+  RoomStatus,
   WaitingPassIdentity,
   WaitingRoomState,
-  WaitingRoomStats,
   WaitingRoomStatus,
   WaitingStatus,
 } from './types/status';
 export { isTerminal } from './types/status';
 
 export {
+  GenerationConflictError,
   InvalidArgumentError,
   NotAdmittedError,
   PassNotFoundError,
   PassOwnerMismatchError,
-  RoomConfigConflictError,
+  RoomDrainingError,
   RoomNotRegisteredError,
   StorageFailureError,
   WaitingRoomError,

@@ -16,15 +16,24 @@ export class TurnwayRuntime {
     private readonly logger: WaitingRoomLogger,
   ) {}
 
-  /** Register the config, then start admission. On failure the owned connection is cleaned up and the error propagates */
+  /** Apply the spec, then start admission. On failure the owned connection is cleaned up and the error propagates */
   async onModuleInit(): Promise<void> {
     try {
-      for (const room of this.options.rooms.values()) {
-        const { applied } = await this.store.registerConfig(room);
-        this.logger.debug('waiting room registered', {
-          roomId: room.roomId,
-          capacity: room.capacity,
-          configWritten: applied,
+      const { spec } = this.options;
+      const result = await this.store.apply(spec);
+
+      if (result.stale) {
+        // A newer deployment already applied a higher generation; this process follows it
+        this.logger.warn('spec generation is older than the applied one, using the applied spec', {
+          declared: spec.generation,
+          applied: result.generation,
+        });
+      } else {
+        this.logger.debug('spec applied', {
+          generation: result.generation,
+          written: result.applied,
+          rooms: [...spec.rooms.keys()],
+          draining: result.draining,
         });
       }
 

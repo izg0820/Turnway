@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdmissionRunner } from '../../src/admission/admission-runner';
 import type { AdmittedStatus } from '../../src/types/status';
-import { createHarness, deleteKeys, sleep, TEST_ROOM_ID, testRoom, type Harness } from './harness';
+import { createHarness, deleteKeys, sleep, TEST_ROOM_ID, specOf, testRoom, type Harness } from './harness';
 
 function activeKey(harness: Harness): string {
   return `${harness.keyPrefix}:{${TEST_ROOM_ID}}:active`;
@@ -16,7 +16,7 @@ describe('Phase 03 — expiry cleanup budget', () => {
 
   beforeEach(async () => {
     harness = await createHarness({
-      rooms: [testRoom({ capacity: 1, waitingTtlMs: 400, sessionTtlMs: 300 })],
+      spec: specOf([testRoom({ capacity: 1, waiting: 400, session: 300 })]),
       // Limit cleanup to one entry so expired data remains during admission
       admission: { enabled: false, batchSize: 10, expiryScanLimit: 1 },
     });
@@ -175,9 +175,9 @@ describe('Phase 03 — admission and capacity', () => {
     await harness.service.join(TEST_ROOM_ID, 'user-3');
     await harness.service.runAdmission(TEST_ROOM_ID);
 
-    const before = await harness.service.stats(TEST_ROOM_ID);
+    const before = await harness.service.status(TEST_ROOM_ID);
     await harness.service.leave(TEST_ROOM_ID, 'user-1', first.passId);
-    const after = await harness.service.stats(TEST_ROOM_ID);
+    const after = await harness.service.status(TEST_ROOM_ID);
 
     expect(before).toMatchObject({ waiting: 1, admitted: 2, capacity: 2, availableSlots: 0 });
     expect(after).toMatchObject({ waiting: 1, admitted: 1, availableSlots: 1 });
@@ -186,7 +186,7 @@ describe('Phase 03 — admission and capacity', () => {
 
 describe('Phase 03 — session expiry and heartbeats', () => {
   it('a heartbeat does not revive an expired admitted session', async () => {
-    const harness = await createHarness({ rooms: [testRoom({ sessionTtlMs: 300 })] });
+    const harness = await createHarness({ spec: specOf([testRoom({ session: 300 })]) });
 
     try {
       const pass = await harness.service.join(TEST_ROOM_ID, 'user-1');
@@ -197,7 +197,7 @@ describe('Phase 03 — session expiry and heartbeats', () => {
 
       expect(beat.state).toBe('EXPIRED');
       expect(await harness.redis.zcard(activeKey(harness))).toBe(0);
-      expect((await harness.service.stats(TEST_ROOM_ID)).admitted).toBe(0);
+      expect((await harness.service.status(TEST_ROOM_ID)).admitted).toBe(0);
     } finally {
       await harness.close();
     }
@@ -205,7 +205,7 @@ describe('Phase 03 — session expiry and heartbeats', () => {
 
   it('heartbeats cannot extend past the maximum session duration', async () => {
     const harness = await createHarness({
-      rooms: [testRoom({ sessionTtlMs: 400, maxSessionDurationMs: 600 })],
+      spec: specOf([testRoom({ session: 400, maxStay: 600 })]),
     });
 
     try {
@@ -233,7 +233,7 @@ describe('Phase 03 — session expiry and heartbeats', () => {
 
   it('the next waiter is admitted once an expired session is cleaned up', async () => {
     const harness = await createHarness({
-      rooms: [testRoom({ capacity: 1, sessionTtlMs: 300 })],
+      spec: specOf([testRoom({ capacity: 1, session: 300 })]),
     });
 
     try {
@@ -258,7 +258,7 @@ describe('Phase 03 — session expiry and heartbeats', () => {
 describe('Phase 03 — batch limits and the background worker', () => {
   it('limits admissions per run to the batch size', async () => {
     const harness = await createHarness({
-      rooms: [testRoom({ capacity: 10 })],
+      spec: specOf([testRoom({ capacity: 10 })]),
       admission: { enabled: false, intervalMs: 50, batchSize: 3, expiryScanLimit: 50 },
     });
 
@@ -280,7 +280,7 @@ describe('Phase 03 — batch limits and the background worker', () => {
 
   it('cleans up mass expiry in bounded batches while admissions continue', async () => {
     const harness = await createHarness({
-      rooms: [testRoom({ capacity: 1 })],
+      spec: specOf([testRoom({ capacity: 1 })]),
       admission: { enabled: false, intervalMs: 50, batchSize: 1, expiryScanLimit: 1 },
     });
 
@@ -330,7 +330,7 @@ describe('Phase 03 — batch limits and the background worker', () => {
       await harness.service.join(TEST_ROOM_ID, 'user-3');
 
       await sleep(200);
-      const stats = await harness.service.stats(TEST_ROOM_ID);
+      const stats = await harness.service.status(TEST_ROOM_ID);
 
       expect(stats.admitted).toBe(2);
       expect(stats.waiting).toBe(1);

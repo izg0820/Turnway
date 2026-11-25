@@ -66,7 +66,7 @@ async function info() {
 }
 
 async function stats() {
-  const rooms = await Promise.all(roomIds.map((roomId) => handles[0].service.stats(roomId)));
+  const rooms = await Promise.all(roomIds.map((roomId) => handles[0].service.status(roomId)));
   for (const room of rooms) assert.ok(room.admitted <= room.capacity);
   return { waiting: rooms.reduce((sum, room) => sum + room.waiting, 0),
     admitted: rooms.reduce((sum, room) => sum + room.admitted, 0), rooms };
@@ -80,8 +80,8 @@ try {
     clients.push(client);
     await client.connect();
     handles.push(await createTurnway({ redis: { client }, keyPrefix,
-      rooms: roomIds.map((roomId) => ({ roomId, capacity: 5000, waitingTtlMs: 3_600_000,
-        sessionTtlMs: 3_600_000, maxSessionDurationMs: 3_600_000 })),
+      spec: { generation: 1, rooms: Object.fromEntries(roomIds.map((roomId) =>
+        [roomId, { capacity: 5000, waiting: '1h', session: '1h', maxStay: '1h' }])) },
       admission: { enabled: false },
     }));
   }

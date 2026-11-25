@@ -60,17 +60,44 @@ export function isTerminal(status: WaitingRoomStatus): status is LeftStatus | Ex
   return status.state === 'LEFT' || status.state === 'EXPIRED';
 }
 
-/** Room occupancy stats */
-export interface WaitingRoomStats {
+/** Active rooms admit users; draining rooms were left out of the spec and are being removed */
+export type RoomPhase = 'Active' | 'Draining';
+
+/** Applied config and live occupancy of a room */
+export interface RoomStatus {
   roomId: string;
+  phase: RoomPhase;
+  /** Spec generation that last wrote this room */
+  generation: number;
+  /**
+   * Generation the admission worker last reconciled.
+   * Lower than `generation` until the next run after an apply
+   */
+  observedGeneration: number;
+  /** Concurrent admission limit */
+  capacity: number;
+  waitingTtlMs: number;
+  sessionTtlMs: number;
+  maxSessionDurationMs: number;
+  finishedRetentionMs: number;
   /** Live waiting count, based on the expiry index */
   waiting: number;
-  /** Live admitted count, based on the expiry index */
+  /** Live admitted count, based on the expiry index. May exceed capacity after it was lowered */
   admitted: number;
-  /** Configured concurrent admission limit */
-  capacity: number;
-  /** Remaining capacity */
+  /** Remaining capacity. Always 0 while draining */
   availableSlots: number;
+}
+
+/** Result of applying a spec */
+export interface ApplyResult {
+  /** Whether this call wrote the spec */
+  applied: boolean;
+  /** The spec in Redis has a higher generation, so this one was ignored */
+  stale: boolean;
+  /** Generation in effect after the call */
+  generation: number;
+  /** Rooms this call marked as draining */
+  draining: string[];
 }
 
 /** Result of one admission run */
@@ -82,4 +109,6 @@ export interface AdmissionRunResult {
   expired: number;
   /** Capacity left after the run */
   availableSlots: number;
+  /** A drained room was emptied and deleted in this run */
+  removed: boolean;
 }

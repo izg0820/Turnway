@@ -5,7 +5,7 @@ import {
   PassOwnerMismatchError,
   RoomNotRegisteredError,
 } from '../../src/errors';
-import { createHarness, sleep, TEST_ROOM_ID, testRoom, type Harness } from './harness';
+import { createHarness, sleep, TEST_ROOM_ID, specOf, testRoom, type Harness } from './harness';
 
 describe('Phase 02 — joining and checking status', () => {
   let harness: Harness;
@@ -115,7 +115,7 @@ describe('Phase 02 — joining and checking status', () => {
 
     expect(rejoined.passId).toBe(pass.passId);
     expect(rejoined.state).toBe('ADMITTED');
-    expect((await harness.service.stats(TEST_ROOM_ID)).admitted).toBe(1);
+    expect((await harness.service.status(TEST_ROOM_ID)).admitted).toBe(1);
   });
 
   it('checking after leaving returns the terminal state, unchanged by repeated leaves', async () => {
@@ -134,7 +134,7 @@ describe('Phase 02 — waiting expiry', () => {
   let harness: Harness;
 
   beforeEach(async () => {
-    harness = await createHarness({ rooms: [testRoom({ waitingTtlMs: 300 })] });
+    harness = await createHarness({ spec: specOf([testRoom({ waiting: 300 })]) });
   });
 
   afterEach(async () => {
@@ -189,7 +189,7 @@ describe('Phase 02 — room isolation', () => {
 
   beforeEach(async () => {
     harness = await createHarness({
-      rooms: [testRoom(), testRoom({ roomId: 'other-room' })],
+      spec: specOf([testRoom(), testRoom({ roomId: 'other-room' })]),
     });
   });
 

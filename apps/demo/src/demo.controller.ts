@@ -1,5 +1,5 @@
 import { Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
-import { TurnwayService, type WaitingRoomStats, type WaitingRoomStatus } from 'turnway';
+import { TurnwayService, type RoomStatus, type WaitingRoomStatus } from 'turnway';
 import { DEMO_ROOM_ID } from './constants';
 import { DemoUser } from './demo-user';
 
@@ -9,8 +9,8 @@ export class DemoController {
   constructor(private readonly turnway: TurnwayService) {}
 
   @Get('stats')
-  stats(): Promise<WaitingRoomStats> {
-    return this.turnway.stats(DEMO_ROOM_ID);
+  stats(): Promise<RoomStatus> {
+    return this.turnway.status(DEMO_ROOM_ID);
   }
 
   /** Returns the caller's existing live pass instead of creating a second one */

@@ -83,7 +83,7 @@ function coreProviders(): Provider[] {
         store: TurnwayStore,
         options: ResolvedTurnwayOptions,
         logger: WaitingRoomLogger,
-      ): AdmissionRunner => new AdmissionRunner(store, options.rooms, options.admission, logger),
+      ): AdmissionRunner => new AdmissionRunner(store, options.spec, options.admission, logger),
       inject: [TurnwayStore, TURNWAY_RESOLVED_OPTIONS, TURNWAY_LOGGER],
     },
     {
@@ -110,8 +110,9 @@ function coreProviders(): Provider[] {
         options: ResolvedTurnwayOptions,
         store: TurnwayStore,
         runner: AdmissionRunner,
-      ): TurnwayService => new TurnwayService(options, store, runner),
-      inject: [TURNWAY_RESOLVED_OPTIONS, TurnwayStore, AdmissionRunner],
+        logger: WaitingRoomLogger,
+      ): TurnwayService => new TurnwayService(options, store, runner, logger),
+      inject: [TURNWAY_RESOLVED_OPTIONS, TurnwayStore, AdmissionRunner, TURNWAY_LOGGER],
     },
   ];
 }
@@ -120,7 +121,7 @@ const EXPORTED_PROVIDERS = [TurnwayService, TURNWAY_RESOLVED_OPTIONS];
 
 /**
  * Waiting system module.
- * Register the Redis connection and room configuration through `forRoot()` or `forRootAsync()`.
+ * Register the Redis connection and rooms spec through `forRoot()` or `forRootAsync()`.
  */
 @Module({})
 export class TurnwayModule {

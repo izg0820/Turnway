@@ -9,12 +9,15 @@ export const ROOM_SCRIPTS = [
   'heartbeat',
   'leave',
   'promote',
-  'stats',
+  'status',
   'verify',
 ] as const;
 
 export type RoomScriptName = (typeof ROOM_SCRIPTS)[number];
-export type ScriptName = RoomScriptName | 'register-config';
+export type ScriptName = RoomScriptName | 'apply';
+
+/** Room scripts take seq, waiting, waiting-expiry, active, config, and registry */
+const ROOM_SCRIPT_KEY_COUNT = 6;
 
 /** ioredis custom command name in the turnway_ namespace */
 export function commandName(script: ScriptName): string {
@@ -34,8 +37,8 @@ export function loadScriptSources(): Record<ScriptName, string> {
   for (const name of ROOM_SCRIPTS) {
     sources[name] = `${prelude}\n\n-- ${name}.lua\n${read(dir, name)}`;
   }
-  // Config registration uses none of the fixed room keys, so it runs without the prelude
-  sources['register-config'] = read(dir, 'register-config');
+  // Apply spans every room, so it runs without the per-room prelude
+  sources.apply = read(dir, 'apply');
 
   return sources;
 }
@@ -49,12 +52,12 @@ export function defineScripts(client: Redis): void {
   const sources = loadScriptSources();
 
   for (const name of ROOM_SCRIPTS) {
-    client.defineCommand(commandName(name), { numberOfKeys: 4, lua: sources[name] });
+    client.defineCommand(commandName(name), {
+      numberOfKeys: ROOM_SCRIPT_KEY_COUNT,
+      lua: sources[name],
+    });
   }
-  client.defineCommand(commandName('register-config'), {
-    numberOfKeys: 1,
-    lua: sources['register-config'],
-  });
+  client.defineCommand(commandName('apply'), { numberOfKeys: 2, lua: sources.apply });
 }
 
 /** Signature of an ioredis command registered with defineCommand() */

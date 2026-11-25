@@ -13,10 +13,13 @@ export {
 
 export type {
   AdmissionOptions,
+  Duration,
   RedisConnectionOptions,
-  ResolvedRoomOptions,
+  ResolvedRoom,
+  ResolvedSpec,
   ResolvedTurnwayOptions,
-  RoomOptions,
+  RoomSpec,
+  TurnwaySpec,
   WaitingRoomLogger,
   TurnwayModuleOptions,
 } from './types/options';
@@ -24,22 +27,25 @@ export type {
 export type {
   AdmissionRunResult,
   AdmittedStatus,
+  ApplyResult,
   ExpiredStatus,
   LeftStatus,
+  RoomPhase,
+  RoomStatus,
   WaitingPassIdentity,
   WaitingRoomState,
-  WaitingRoomStats,
   WaitingRoomStatus,
   WaitingStatus,
 } from './types/status';
 export { isTerminal } from './types/status';
 
 export {
+  GenerationConflictError,
   InvalidArgumentError,
   NotAdmittedError,
   PassNotFoundError,
   PassOwnerMismatchError,
-  RoomConfigConflictError,
+  RoomDrainingError,
   RoomNotRegisteredError,
   StorageFailureError,
   WaitingRoomError,

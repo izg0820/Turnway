@@ -1,8 +1,11 @@
 -- Cancel a wait or leave a session. Repeat calls within the retention window do not change the state.
--- ARGV: [1] prefix, [2] userId, [3] passId, [4] retentionMs
+-- ARGV: [1] prefix, [2] userId, [3] passId
 local userId = ARGV[2]
 local passId = ARGV[3]
-local retention = tonumber(ARGV[4])
+
+local cfg = load_config('finishedRetentionMs')
+if not cfg then return fail('ROOM_NOT_REGISTERED') end
+local retention = cfg.finishedRetentionMs
 
 local now = now_ms()
 

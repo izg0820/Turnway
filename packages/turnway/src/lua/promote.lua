@@ -1,17 +1,57 @@
--- Admission pass: prune expired entries, compute free capacity, then promote the head of the queue.
--- ARGV: [1] prefix, [2] capacity, [3] sessionTtlMs, [4] maxSessionDurationMs,
---       [5] retentionMs, [6] batchSize, [7] pruneLimit
-local capacity = tonumber(ARGV[2])
-local sessionTtl = tonumber(ARGV[3])
-local maxSessionDuration = tonumber(ARGV[4])
-local retention = tonumber(ARGV[5])
-local batchSize = tonumber(ARGV[6])
-local pruneLimit = tonumber(ARGV[7])
+-- Reconcile one room toward its applied config.
+--   Active:   prune expired entries, then promote the queue head up to capacity
+--   Draining: expire waiting passes, keep admitted sessions until they end,
+--             then delete the room keys and drop it from the registry
+-- ARGV: [1] prefix, [2] batchSize, [3] pruneLimit
+local batchSize = tonumber(ARGV[2])
+local pruneLimit = tonumber(ARGV[3])
+
+local cfg = load_config('roomId', 'generation', 'observedGeneration', 'capacity', 'sessionTtlMs', 'maxSessionDurationMs', 'finishedRetentionMs')
+if not cfg then return fail('ROOM_NOT_REGISTERED') end
+
+local capacity = cfg.capacity
+local sessionTtl = cfg.sessionTtlMs
+local maxSessionDuration = cfg.maxSessionDurationMs
+local retention = cfg.finishedRetentionMs
+
+-- Written only on change, so a steady room adds no write per tick
+if (cfg.observedGeneration or 0) ~= cfg.generation then
+  redis.call('HSET', KEY_CONFIG, 'observedGeneration', cfg.generation)
+end
 
 local now = now_ms()
+
+if cfg.phase == 'Draining' then
+  -- A draining room never admits again, so waiting passes end now instead of at their TTL
+  local queued = redis.call('ZRANGE', KEY_WAITING, 0, pruneLimit - 1)
+  for i = 1, #queued do
+    local owner = redis.call('HGET', pass_key(queued[i]), 'owner')
+    finish_pass(queued[i], owner or '', 'EXPIRED', now, retention)
+  end
+  local expired = #queued + prune_expired(now, pruneLimit, retention)
+
+  local empty = redis.call('ZCARD', KEY_WAITING) == 0
+    and redis.call('ZCARD', KEY_WAITING_EXPIRY) == 0
+    and redis.call('ZCARD', KEY_ACTIVE) == 0
+
+  if empty then
+    -- Pass and user keys keep their own TTLs and expire on their own
+    redis.call('DEL', KEY_SEQ, KEY_WAITING, KEY_WAITING_EXPIRY, KEY_ACTIVE, KEY_CONFIG)
+    redis.call('SREM', KEY_REGISTRY, cfg.roomId)
+  end
+
+  return reply({
+    ok = true,
+    admitted = 0,
+    expired = expired,
+    availableSlots = 0,
+    removed = empty,
+  })
+end
+
 local expired = prune_expired(now, pruneLimit, retention)
 
--- Count unexpired sessions, as in stats.lua; pending cleanup does not consume capacity.
+-- Count unexpired sessions, as in status.lua; pending cleanup does not consume capacity.
 local liveBound = string.format('(%d', now)
 local activeCount = redis.call('ZCOUNT', KEY_ACTIVE, liveBound, '+inf')
 local free = capacity - activeCount
@@ -22,6 +62,7 @@ if free <= 0 then
     admitted = 0,
     expired = expired,
     availableSlots = 0,
+    removed = false,
   })
 end
 
@@ -78,4 +119,5 @@ return reply({
   admitted = admitted,
   expired = expired,
   availableSlots = remaining,
+  removed = false,
 })

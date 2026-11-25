@@ -3,7 +3,7 @@ import { Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Redis } from 'ioredis';
 import { describe, expect, it } from 'vitest';
-import { InvalidArgumentError, RoomConfigConflictError } from '../../src/errors';
+import { GenerationConflictError, InvalidArgumentError } from '../../src/errors';
 import type { TurnwayModuleOptions } from '../../src/types/options';
 import { RedisConnectionRef } from '../../src/redis/redis-connection';
 import { TurnwayModule, type TurnwayOptionsFactory } from '../../src/turnway.module';
@@ -13,6 +13,7 @@ import {
   REDIS_URL,
   silentLogger,
   TEST_ROOM_ID,
+  specOf,
   testRoom,
   waitForReady,
 } from './harness';
@@ -20,7 +21,7 @@ import {
 function moduleOptions(overrides: Partial<TurnwayModuleOptions> = {}): TurnwayModuleOptions {
   return {
     redis: { url: REDIS_URL },
-    rooms: [testRoom()],
+    spec: specOf([testRoom()]),
     keyPrefix: `turnway-module-${randomUUID().slice(0, 8)}`,
     admission: { enabled: false },
     logger: silentLogger(),
@@ -31,13 +32,13 @@ function moduleOptions(overrides: Partial<TurnwayModuleOptions> = {}): TurnwayMo
 describe('Phase 01 — module registration and option validation', () => {
   it('invalid options fail during initialization', async () => {
     const build = Test.createTestingModule({
-      imports: [TurnwayModule.forRoot(moduleOptions({ rooms: [testRoom({ capacity: 0 })] }))],
+      imports: [TurnwayModule.forRoot(moduleOptions({ spec: specOf([testRoom({ capacity: 0 })]) }))],
     }).compile();
 
     await expect(build).rejects.toBeInstanceOf(InvalidArgumentError);
   });
 
-  it('initialization fails when the room is already configured differently', async () => {
+  it('initialization fails when the same generation is applied with different rooms', async () => {
     const keyPrefix = `turnway-conflict-${randomUUID().slice(0, 8)}`;
     const first = await Test.createTestingModule({
       imports: [TurnwayModule.forRoot(moduleOptions({ keyPrefix }))],
@@ -47,7 +48,7 @@ describe('Phase 01 — module registration and option validation', () => {
     const second = await Test.createTestingModule({
       imports: [
         TurnwayModule.forRoot(
-          moduleOptions({ keyPrefix, rooms: [testRoom({ capacity: 5 })] }),
+          moduleOptions({ keyPrefix, spec: specOf([testRoom({ capacity: 5 })]) }),
         ),
       ],
     }).compile();
@@ -55,8 +56,8 @@ describe('Phase 01 — module registration and option validation', () => {
     try {
       const error = await second.init().catch((caught: unknown) => caught);
 
-      expect(error).toBeInstanceOf(RoomConfigConflictError);
-      expect((error as RoomConfigConflictError).details).toMatchObject({ roomId: TEST_ROOM_ID });
+      expect(error).toBeInstanceOf(GenerationConflictError);
+      expect((error as GenerationConflictError).details).toMatchObject({ generation: 1 });
     } finally {
       const cleanup = new Redis(REDIS_URL);
       await deleteKeys(cleanup, keyPrefix);
@@ -104,7 +105,7 @@ describe('Phase 01 — connection ownership', () => {
   });
 
   it('leaves no owned connection behind when initialization fails', async () => {
-    // register a different capacity for the same room so init fails
+    // apply a different capacity under the same generation so init fails
     const keyPrefix = `turnway-init-fail-${randomUUID().slice(0, 8)}`;
     const first = await Test.createTestingModule({
       imports: [TurnwayModule.forRoot(moduleOptions({ keyPrefix }))],
@@ -113,12 +114,12 @@ describe('Phase 01 — connection ownership', () => {
 
     const second = await Test.createTestingModule({
       imports: [
-        TurnwayModule.forRoot(moduleOptions({ keyPrefix, rooms: [testRoom({ capacity: 5 })] })),
+        TurnwayModule.forRoot(moduleOptions({ keyPrefix, spec: specOf([testRoom({ capacity: 5 })]) })),
       ],
     }).compile();
     const connection = second.get(RedisConnectionRef);
 
-    await expect(second.init()).rejects.toBeInstanceOf(RoomConfigConflictError);
+    await expect(second.init()).rejects.toBeInstanceOf(GenerationConflictError);
 
     // the shutdown hook is never reached, so the init path must close it
     expect(connection.client.status).toBe('end');
@@ -203,7 +204,7 @@ describe('Phase 01 — async registration', () => {
     await moduleRef.init();
 
     const service = moduleRef.get(TurnwayService);
-    expect(service.roomIds).toEqual([TEST_ROOM_ID]);
+    expect(await service.rooms()).toEqual([TEST_ROOM_ID]);
 
     await moduleRef.close();
   });
@@ -230,7 +231,7 @@ describe('Phase 01 — async registration', () => {
           inject: [PREFIX, 'CAPACITY'],
           useFactory: (keyPrefix: string, capacity: number) => {
             received = [keyPrefix, capacity];
-            return moduleOptions({ keyPrefix, rooms: [testRoom({ capacity })] });
+            return moduleOptions({ keyPrefix, spec: specOf([testRoom({ capacity })]) });
           },
         }),
       ],
@@ -240,7 +241,7 @@ describe('Phase 01 — async registration', () => {
     expect(received).toEqual([expect.stringContaining('turnway-inject-'), 7]);
 
     const service = moduleRef.get(TurnwayService);
-    expect((await service.stats(TEST_ROOM_ID)).capacity).toBe(7);
+    expect((await service.status(TEST_ROOM_ID)).capacity).toBe(7);
 
     const cleanup = new Redis(REDIS_URL);
     await deleteKeys(cleanup, received[0] as string);
@@ -269,7 +270,7 @@ describe('Phase 01 — async registration', () => {
     await moduleRef.init();
 
     const service = moduleRef.get(TurnwayService);
-    expect(await service.stats(TEST_ROOM_ID)).toMatchObject({ waiting: 0, admitted: 0 });
+    expect(await service.status(TEST_ROOM_ID)).toMatchObject({ waiting: 0, admitted: 0 });
 
     await moduleRef.close();
   });

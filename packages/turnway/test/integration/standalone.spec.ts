@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { Redis } from 'ioredis';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTurnway, type Turnway } from '../../src/standalone';
-import { deleteKeys, REDIS_URL, silentLogger, TEST_ROOM_ID, testRoom } from './harness';
+import { deleteKeys, REDIS_URL, silentLogger, TEST_ROOM_ID, specOf, testRoom } from './harness';
 
 describe('Phase 01 — usage without NestJS', () => {
   let room: Turnway;
@@ -13,7 +13,7 @@ describe('Phase 01 — usage without NestJS', () => {
     keyPrefix = `turnway-standalone-${randomUUID().slice(0, 8)}`;
     room = await createTurnway({
       redis: { url: REDIS_URL },
-      rooms: [testRoom()],
+      spec: specOf([testRoom()]),
       keyPrefix,
       admission: { enabled: false },
       logger: silentLogger(),

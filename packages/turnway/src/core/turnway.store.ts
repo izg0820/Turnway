@@ -1,17 +1,16 @@
 import type { Redis } from 'ioredis';
-import { RoomConfigConflictError, StorageFailureError, WaitingRoomError } from '../errors';
-import { buildRoomKeys, type RoomKeys } from '../redis/keys';
+import { GenerationConflictError, StorageFailureError, WaitingRoomError } from '../errors';
+import { buildRoomKeys, registryKey, specKey, type RoomKeys } from '../redis/keys';
 import { callScript, type ScriptName } from '../redis/script-loader';
 import type { ScriptArgs, ScriptReply } from './script-contract';
-import type { ResolvedRoomOptions } from '../types/options';
-import type { AdmissionRunResult, WaitingRoomStats, WaitingRoomStatus } from '../types/status';
-import {
-  failureToError,
-  isFailure,
-  toStatus,
-  type RawFailurePayload,
-  type RawStatusPayload,
-} from './raw-payload';
+import type { ResolvedSpec } from '../types/options';
+import type {
+  AdmissionRunResult,
+  ApplyResult,
+  RoomStatus,
+  WaitingRoomStatus,
+} from '../types/status';
+import { failureToError, isFailure, toStatus, type RawFailurePayload } from './raw-payload';
 
 /** Redis script calls and conversion to service results and errors */
 export class TurnwayStore {
@@ -22,11 +21,15 @@ export class TurnwayStore {
     private readonly keyPrefix: string,
   ) {}
 
+  private get clientKeyPrefix(): string {
+    return this.client.options.keyPrefix ?? '';
+  }
+
   private keys(roomId: string): RoomKeys {
     let keys = this.keyCache.get(roomId);
     if (!keys) {
       // ioredis only prefixes KEYS, so the Lua prefix gets the client prefix applied here
-      keys = buildRoomKeys(this.keyPrefix, roomId, this.client.options.keyPrefix ?? '');
+      keys = buildRoomKeys(this.keyPrefix, roomId, this.clientKeyPrefix);
       this.keyCache.set(roomId, keys);
     }
     return keys;
@@ -40,6 +43,7 @@ export class TurnwayStore {
   ): Promise<ScriptReply<K>> {
     try {
       const raw = await callScript(this.client, script, keys, args);
+      // The reply shape is fixed by the Lua script, see ScriptContract
       return JSON.parse(raw) as ScriptReply<K>;
     } catch (error) {
       if (error instanceof WaitingRoomError) throw error;
@@ -50,199 +54,125 @@ export class TurnwayStore {
   private roomKeyArgs(roomId: string): { keys: string[]; prefix: string } {
     const keys = this.keys(roomId);
     return {
-      keys: [keys.seq, keys.waiting, keys.waitingExpiry, keys.active],
+      keys: [keys.seq, keys.waiting, keys.waitingExpiry, keys.active, keys.config, keys.registry],
       prefix: keys.prefix,
     };
   }
 
-  private unwrapStatus(
-    payload: RawStatusPayload | RawFailurePayload,
-    context: { roomId: string; userId: string; passId?: string },
-  ): RawStatusPayload {
+  /** Run a pass script and map a failure code to its domain error */
+  private async passCall(
+    script: 'join' | 'check' | 'heartbeat' | 'leave' | 'verify',
+    roomId: string,
+    userId: string,
+    passId: string,
+    pruneLimit: number,
+  ): Promise<WaitingRoomStatus> {
+    const { keys, prefix } = this.roomKeyArgs(roomId);
+    const args: [string, string, string, number] = [prefix, userId, passId, pruneLimit];
+    const payload =
+      script === 'leave' || script === 'verify'
+        ? await this.run(script, keys, [prefix, userId, passId])
+        : await this.run(script, keys, args);
+
     if (isFailure(payload)) {
-      throw failureToError(payload, context);
+      throw failureToError(payload, { roomId, userId, passId });
     }
-    return payload;
+    return toStatus(roomId, payload);
   }
 
   /** Join the queue */
-  async join(
-    room: ResolvedRoomOptions,
-    userId: string,
-    passId: string,
-    pruneLimit: number,
-  ): Promise<WaitingRoomStatus> {
-    const { keys, prefix } = this.roomKeyArgs(room.roomId);
-    const payload = await this.run('join', keys, [
-      prefix,
-      userId,
-      passId,
-      room.waitingTtlMs,
-      room.finishedRetentionMs,
-      pruneLimit,
-    ]);
-
-    const status = this.unwrapStatus(payload, { roomId: room.roomId, userId, passId });
-    return toStatus(room.roomId, status);
+  join(roomId: string, userId: string, passId: string, pruneLimit: number) {
+    return this.passCall('join', roomId, userId, passId, pruneLimit);
   }
 
   /** Read the current status */
-  async check(
-    room: ResolvedRoomOptions,
-    userId: string,
-    passId: string,
-    pruneLimit: number,
-  ): Promise<WaitingRoomStatus> {
-    const { keys, prefix } = this.roomKeyArgs(room.roomId);
-    const payload = await this.run('check', keys, [
-      prefix,
-      userId,
-      passId,
-      room.finishedRetentionMs,
-      pruneLimit,
-    ]);
-
-    return toStatus(
-      room.roomId,
-      this.unwrapStatus(payload, { roomId: room.roomId, userId, passId }),
-    );
+  check(roomId: string, userId: string, passId: string, pruneLimit: number) {
+    return this.passCall('check', roomId, userId, passId, pruneLimit);
   }
 
   /** Extend the session */
-  async heartbeat(
-    room: ResolvedRoomOptions,
-    userId: string,
-    passId: string,
-    pruneLimit: number,
-  ): Promise<WaitingRoomStatus> {
-    const { keys, prefix } = this.roomKeyArgs(room.roomId);
-    const payload = await this.run('heartbeat', keys, [
-      prefix,
-      userId,
-      passId,
-      room.waitingTtlMs,
-      room.sessionTtlMs,
-      room.finishedRetentionMs,
-      pruneLimit,
-    ]);
-
-    return toStatus(
-      room.roomId,
-      this.unwrapStatus(payload, { roomId: room.roomId, userId, passId }),
-    );
+  heartbeat(roomId: string, userId: string, passId: string, pruneLimit: number) {
+    return this.passCall('heartbeat', roomId, userId, passId, pruneLimit);
   }
 
   /** Cancel a wait or leave */
-  async leave(
-    room: ResolvedRoomOptions,
-    userId: string,
-    passId: string,
-  ): Promise<WaitingRoomStatus> {
-    const { keys, prefix } = this.roomKeyArgs(room.roomId);
-    const payload = await this.run('leave', keys, [
-      prefix,
-      userId,
-      passId,
-      room.finishedRetentionMs,
-    ]);
-
-    return toStatus(
-      room.roomId,
-      this.unwrapStatus(payload, { roomId: room.roomId, userId, passId }),
-    );
+  leave(roomId: string, userId: string, passId: string) {
+    return this.passCall('leave', roomId, userId, passId, 0);
   }
 
   /** Admission check that reads the current state without writing */
-  async verify(
-    room: ResolvedRoomOptions,
-    userId: string,
-    passId: string,
-  ): Promise<WaitingRoomStatus> {
-    const { keys, prefix } = this.roomKeyArgs(room.roomId);
-    const payload = await this.run('verify', keys, [prefix, userId, passId]);
-
-    return toStatus(
-      room.roomId,
-      this.unwrapStatus(payload, { roomId: room.roomId, userId, passId }),
-    );
+  verify(roomId: string, userId: string, passId: string) {
+    return this.passCall('verify', roomId, userId, passId, 0);
   }
 
-  /** Run admission once */
+  /** Reconcile one room: admit up to capacity, or drain and remove */
   async promote(
-    room: ResolvedRoomOptions,
+    roomId: string,
     batchSize: number,
     pruneLimit: number,
   ): Promise<AdmissionRunResult> {
-    const { keys, prefix } = this.roomKeyArgs(room.roomId);
-    const payload = await this.run('promote', keys, [
-      prefix,
-      room.capacity,
-      room.sessionTtlMs,
-      room.maxSessionDurationMs,
-      room.finishedRetentionMs,
-      batchSize,
-      pruneLimit,
-    ]);
+    const { keys, prefix } = this.roomKeyArgs(roomId);
+    const payload = await this.run('promote', keys, [prefix, batchSize, pruneLimit]);
+    if (isFailure(payload)) {
+      throw failureToError(payload, { roomId });
+    }
 
     return {
-      roomId: room.roomId,
+      roomId,
       admitted: payload.admitted,
       expired: payload.expired,
       availableSlots: payload.availableSlots,
+      removed: payload.removed,
     };
   }
 
-  /** Occupancy stats */
-  async stats(room: ResolvedRoomOptions, pruneLimit: number): Promise<WaitingRoomStats> {
-    const { keys, prefix } = this.roomKeyArgs(room.roomId);
-    const payload = await this.run('stats', keys, [
-      prefix,
-      room.capacity,
-      room.finishedRetentionMs,
-      pruneLimit,
-    ]);
+  /** Applied config and live counts */
+  async status(roomId: string, pruneLimit: number): Promise<RoomStatus> {
+    const { keys, prefix } = this.roomKeyArgs(roomId);
+    const payload = await this.run('status', keys, [prefix, pruneLimit]);
+    if (isFailure(payload)) {
+      throw failureToError(payload, { roomId });
+    }
 
-    return {
-      roomId: room.roomId,
-      waiting: payload.waiting,
-      admitted: payload.admitted,
-      capacity: room.capacity,
-      availableSlots: payload.availableSlots,
-    };
+    const { ok: _ok, ...status } = payload;
+    return { roomId, ...status };
+  }
+
+  /** Room ids in the applied spec, draining rooms included */
+  async listRooms(): Promise<string[]> {
+    try {
+      const rooms = await this.client.smembers(registryKey(this.keyPrefix));
+      return rooms.sort();
+    } catch (error) {
+      throw new StorageFailureError('listRooms', error);
+    }
   }
 
   /**
-   * Register the room config.
-   * A different config already in place fails init, which keeps instances from disagreeing.
+   * Apply a spec. The highest generation wins.
+   * @throws GenerationConflictError if the same generation is applied with different rooms
    */
-  async registerConfig(room: ResolvedRoomOptions): Promise<{ applied: boolean }> {
-    const keys = this.keys(room.roomId);
-    const fields: Array<string | number> = [
-      'capacity',
-      room.capacity,
-      'waitingTtlMs',
-      room.waitingTtlMs,
-      'sessionTtlMs',
-      room.sessionTtlMs,
-      'maxSessionDurationMs',
-      room.maxSessionDurationMs,
-      'finishedRetentionMs',
-      room.finishedRetentionMs,
-    ];
-
-    const payload = await this.run('register-config', [keys.config], fields);
+  async apply(spec: ResolvedSpec): Promise<ApplyResult> {
+    const payload = await this.run(
+      'apply',
+      [specKey(this.keyPrefix), registryKey(this.keyPrefix)],
+      // Room config keys are built inside the script, so the client prefix is applied here
+      [`${this.clientKeyPrefix}${this.keyPrefix}`, spec.generation, spec.body],
+    );
 
     if (isFailure(payload)) {
       const failure: RawFailurePayload = payload;
-      if (failure.code === 'ROOM_CONFIG_CONFLICT') {
-        const incoming: Record<string, string> = {};
-        for (let i = 0; i < fields.length; i += 2) {
-          incoming[String(fields[i])] = String(fields[i + 1]);
-        }
-        throw new RoomConfigConflictError(room.roomId, failure.current ?? {}, incoming);
+      if (failure.code === 'GENERATION_CONFLICT') {
+        throw new GenerationConflictError(spec.generation, failure.applied ?? '', spec.body);
       }
-      throw failureToError(failure, { roomId: room.roomId, userId: '' });
+      throw new StorageFailureError('apply', new Error(failure.code));
     }
-    return { applied: payload.applied };
+
+    return {
+      applied: payload.applied,
+      stale: payload.stale,
+      generation: payload.generation,
+      draining: Array.isArray(payload.draining) ? payload.draining : [],
+    };
   }
 }

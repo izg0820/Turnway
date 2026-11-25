@@ -1,0 +1,10 @@
+# Rooms for the demo, tuned for a local walkthrough.
+# Raise generation whenever a room changes; running instances follow the highest one.
+generation: 1
+rooms:
+  demo-room:
+    capacity: 2
+    waiting: 30s
+    session: 30s
+    maxStay: 5m
+    retention: 30s

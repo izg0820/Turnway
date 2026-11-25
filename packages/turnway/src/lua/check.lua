@@ -1,9 +1,12 @@
 -- Read the current pass state and clean up expired entries.
--- ARGV: [1] prefix, [2] userId, [3] passId, [4] retentionMs, [5] pruneLimit
+-- ARGV: [1] prefix, [2] userId, [3] passId, [4] pruneLimit
 local userId = ARGV[2]
 local passId = ARGV[3]
-local retention = tonumber(ARGV[4])
-local pruneLimit = tonumber(ARGV[5])
+local pruneLimit = tonumber(ARGV[4])
+
+local cfg = load_config('finishedRetentionMs')
+if not cfg then return fail('ROOM_NOT_REGISTERED') end
+local retention = cfg.finishedRetentionMs
 
 local now = now_ms()
 prune_expired(now, pruneLimit, retention)

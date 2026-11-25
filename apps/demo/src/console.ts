@@ -37,7 +37,7 @@ async function bootstrap(): Promise<void> {
 
     const left = await turnway.leave(DEMO_ROOM_ID, userId, pass.passId);
     logger.log(`Left · state=${left.state}`);
-    logger.log(`Current occupancy · ${JSON.stringify(await turnway.stats(DEMO_ROOM_ID))}`);
+    logger.log(`Current occupancy · ${JSON.stringify(await turnway.status(DEMO_ROOM_ID))}`);
   } catch (error) {
     if (error instanceof NotAdmittedError) {
       logger.warn(`Not admitted yet · state=${error.status.state}`);

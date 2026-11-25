@@ -18,8 +18,10 @@ export interface RoomKeys {
   waitingExpiry: string;
   /** Pass id to admitted session expiry time */
   active: string;
-  /** Room config currently applied */
+  /** Room config currently applied, written by apply */
   config: string;
+  /** Set of room ids in the applied spec, shared by every room */
+  registry: string;
   /**
    * Prefix the Lua scripts use to build pass and user keys.
    * redis.call inside Lua bypasses the client prefix, so it is baked in here.
@@ -46,8 +48,19 @@ export function buildRoomKeys(
     waitingExpiry: `${prefix}waiting-expiry`,
     active: `${prefix}active`,
     config: `${prefix}config`,
+    registry: registryKey(keyPrefix),
     prefix: `${clientKeyPrefix}${prefix}`,
   };
+}
+
+/** Set of room ids in the applied spec */
+export function registryKey(keyPrefix: string): string {
+  return `${keyPrefix}:rooms`;
+}
+
+/** Hash holding the applied generation and canonical rooms body */
+export function specKey(keyPrefix: string): string {
+  return `${keyPrefix}:spec`;
 }
 
 /** Validate an externally supplied identifier and reject values that break the key layout */

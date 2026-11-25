@@ -95,5 +95,8 @@
     "rxjs": "^7.8.1",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "yaml": "^2.8.1"
   }
 }

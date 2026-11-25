@@ -1,10 +1,13 @@
--- Join the queue.
--- ARGV: [1] prefix, [2] userId, [3] newPassId, [4] waitingTtlMs, [5] retentionMs, [6] pruneLimit
+-- Join the queue. A draining room returns live passes but issues no new ones.
+-- ARGV: [1] prefix, [2] userId, [3] newPassId, [4] pruneLimit
 local userId = ARGV[2]
 local newPassId = ARGV[3]
-local waitingTtl = tonumber(ARGV[4])
-local retention = tonumber(ARGV[5])
-local pruneLimit = tonumber(ARGV[6])
+local pruneLimit = tonumber(ARGV[4])
+
+local cfg = load_config('waitingTtlMs', 'finishedRetentionMs')
+if not cfg then return fail('ROOM_NOT_REGISTERED') end
+local waitingTtl = cfg.waitingTtlMs
+local retention = cfg.finishedRetentionMs
 
 local now = now_ms()
 prune_expired(now, pruneLimit, retention)
@@ -25,6 +28,9 @@ if existingId then
   drop_indexes(existingId)
   release_user(userId, existingId)
 end
+
+-- Checked after the live-pass lookup so a refresh during draining still gets its pass back
+if cfg.phase == 'Draining' then return fail('ROOM_DRAINING') end
 
 -- A new join always goes to the back of the queue, even with free capacity
 local seq = redis.call('INCR', KEY_SEQ)

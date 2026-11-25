@@ -2,20 +2,11 @@ import { InvalidArgumentError } from '../errors';
 import type {
   AdmissionOptions,
   ResolvedAdmissionOptions,
-  ResolvedRoomOptions,
   ResolvedTurnwayOptions,
-  RoomOptions,
   TurnwayModuleOptions,
 } from '../types/options';
-import {
-  DEFAULT_ADMISSION_OPTIONS,
-  DEFAULT_FINISHED_RETENTION_MS,
-  DEFAULT_KEY_PREFIX,
-  DEFAULT_MAX_SESSION_DURATION_MS,
-  DEFAULT_SESSION_TTL_MS,
-  DEFAULT_WAITING_TTL_MS,
-  ROOM_ID_PATTERN,
-} from './defaults';
+import { DEFAULT_ADMISSION_OPTIONS, DEFAULT_KEY_PREFIX } from './defaults';
+import { resolveSpec } from './spec';
 
 /** Validate a positive integer */
 function positiveInt(value: unknown, field: string, fallback?: number): number {
@@ -30,47 +21,6 @@ function positiveInt(value: unknown, field: string, fallback?: number): number {
     });
   }
   return resolved;
-}
-
-/** Normalize one room configuration */
-export function normalizeRoom(room: RoomOptions): ResolvedRoomOptions {
-  if (!room || typeof room !== 'object') {
-    throw new InvalidArgumentError('Each entry of "rooms" must be an object.');
-  }
-  if (typeof room.roomId !== 'string' || !ROOM_ID_PATTERN.test(room.roomId)) {
-    throw new InvalidArgumentError(
-      '"roomId" must match /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.',
-      { roomId: room.roomId },
-    );
-  }
-
-  const sessionTtlMs = positiveInt(room.sessionTtlMs, 'sessionTtlMs', DEFAULT_SESSION_TTL_MS);
-  const maxSessionDurationMs = positiveInt(
-    room.maxSessionDurationMs,
-    'maxSessionDurationMs',
-    DEFAULT_MAX_SESSION_DURATION_MS,
-  );
-
-  if (maxSessionDurationMs < sessionTtlMs) {
-    throw new InvalidArgumentError(
-      '"maxSessionDurationMs" must be greater than or equal to "sessionTtlMs".',
-      { roomId: room.roomId, sessionTtlMs, maxSessionDurationMs },
-    );
-  }
-
-  // Prevent changes to the configuration registered in Redis
-  return Object.freeze({
-    roomId: room.roomId,
-    capacity: positiveInt(room.capacity, 'capacity'),
-    waitingTtlMs: positiveInt(room.waitingTtlMs, 'waitingTtlMs', DEFAULT_WAITING_TTL_MS),
-    sessionTtlMs,
-    maxSessionDurationMs,
-    finishedRetentionMs: positiveInt(
-      room.finishedRetentionMs,
-      'finishedRetentionMs',
-      DEFAULT_FINISHED_RETENTION_MS,
-    ),
-  });
 }
 
 /** Normalize the admission worker configuration */
@@ -136,19 +86,8 @@ export function normalizeOptions(options: TurnwayModuleOptions): ResolvedTurnway
   }
   assertRedisOptions(options);
 
-  if (!Array.isArray(options.rooms) || options.rooms.length === 0) {
-    throw new InvalidArgumentError('"rooms" must contain at least one waiting room.');
-  }
-
-  const rooms = new Map<string, ResolvedRoomOptions>();
-  for (const room of options.rooms) {
-    const resolved = normalizeRoom(room);
-    if (rooms.has(resolved.roomId)) {
-      throw new InvalidArgumentError(`Duplicate roomId "${resolved.roomId}" in "rooms".`, {
-        roomId: resolved.roomId,
-      });
-    }
-    rooms.set(resolved.roomId, resolved);
+  if (options.spec === undefined) {
+    throw new InvalidArgumentError('"spec" is required: a rooms YAML path or a spec object.');
   }
 
   const keyPrefix = options.keyPrefix ?? DEFAULT_KEY_PREFIX;
@@ -161,7 +100,7 @@ export function normalizeOptions(options: TurnwayModuleOptions): ResolvedTurnway
 
   return {
     redis: options.redis,
-    rooms,
+    spec: resolveSpec(options.spec),
     admission: normalizeAdmission(options.admission),
     keyPrefix,
     logger: options.logger,

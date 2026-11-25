@@ -3,6 +3,8 @@
 local userId = ARGV[2]
 local passId = ARGV[3]
 
+if redis.call('EXISTS', KEY_CONFIG) == 0 then return fail('ROOM_NOT_REGISTERED') end
+
 local now = now_ms()
 
 local pass = read_pass(passId)

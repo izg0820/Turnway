@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createHarness, TEST_ROOM_ID, testRoom, type Harness } from './harness';
+import { createHarness, TEST_ROOM_ID, specOf, testRoom, type Harness } from './harness';
 
 describe('expired data cleanup is separate from live capacity', () => {
   let harness: Harness;
 
   beforeEach(async () => {
     harness = await createHarness({
-      rooms: [testRoom({ capacity: 3, sessionTtlMs: 60_000, maxSessionDurationMs: 60_000 })],
+      spec: specOf([testRoom({ capacity: 3, session: 60_000, maxStay: 60_000 })]),
       admission: { enabled: false, batchSize: 3, expiryScanLimit: 1 },
     });
   });
@@ -36,7 +36,7 @@ describe('expired data cleanup is separate from live capacity', () => {
     expect(await harness.redis.zcount(key, '-inf', 0)).toBeGreaterThan(0);
     await expect(harness.service.assertAdmitted(TEST_ROOM_ID, 'next', next.passId))
       .resolves.toMatchObject({ state: 'ADMITTED' });
-    expect(await harness.service.stats(TEST_ROOM_ID)).toMatchObject({
+    expect(await harness.service.status(TEST_ROOM_ID)).toMatchObject({
       admitted: 1, availableSlots: 2,
     });
   });

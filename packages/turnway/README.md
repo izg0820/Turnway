@@ -23,6 +23,59 @@ pnpm add turnway ioredis
 `ioredis` is the only required peer dependency. `@nestjs/common`, `@nestjs/core`, and
 `reflect-metadata` are optional peers, needed only for the NestJS entry point.
 
+## Declare rooms
+
+Rooms live in a YAML file:
+
+```yaml
+# rooms.yaml
+generation: 1
+rooms:
+  ticket-sale:
+    capacity: 500
+    maxStay: 10m
+  course-reg:
+    capacity: 200
+    waiting: 2m
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `capacity` | required | Maximum number of concurrent admitted sessions |
+| `waiting` | `60s` | How long a waiting pass stays valid without a heartbeat |
+| `session` | `60s` | How long an admitted session stays valid without a heartbeat |
+| `maxStay` | `10m` | Hard limit on a session, measured from first admission |
+| `retention` | `60s` | How long finished passes are kept before deletion |
+
+Durations take `ms`, `s`, `m`, or `h`, up to 7 days. Unknown fields are rejected, so a typo fails
+at startup instead of falling back to a default. Room ids allow letters, digits, `.`, `_`, and `-`.
+
+### Changing rooms
+
+On startup each instance applies its spec to Redis, and every operation reads room settings from
+there. Raise `generation` whenever you change the file:
+
+- A higher generation replaces the applied spec. Instances still running the old file follow it on
+  their next call, so a rolling deploy needs no restart of the old pods.
+- A lower generation is ignored with a warning; that instance runs on the applied spec. An old
+  pod restarting mid-rollout cannot roll the change back.
+- The same generation with different rooms fails startup with `GENERATION_CONFLICT`. Defaults are
+  filled in before the comparison, so an upgrade that changes a default also needs a new
+  generation for files that omit that field.
+
+The admission worker re-applies the instance's spec on every run. If Redis loses data, the
+highest generation still running restores itself within one interval.
+
+Lowering `capacity` does not evict anyone: admitted users keep their sessions, and new admissions
+wait until the count drops below the new limit. New TTLs apply from the next heartbeat.
+
+A room removed from the file is drained: `join()` fails with `ROOM_DRAINING`, waiting passes
+expire on the next admission run, admitted sessions continue until they leave or expire, and then
+the room's keys are deleted. Adding the room back in a later generation makes it active again.
+
+`status(roomId)` reports `phase`, `generation`, and `observedGeneration`, the generation the
+admission worker last reconciled.
+
 ## Register the module (NestJS)
 
 ```ts
@@ -33,12 +86,15 @@ import { TurnwayModule } from 'turnway';
   imports: [
     TurnwayModule.forRoot({
       redis: { url: process.env.REDIS_URL! },
-      rooms: [{ roomId: 'ticket-sale', capacity: 500 }],
+      spec: './rooms.yaml',
     }),
   ],
 })
 export class AppModule {}
 ```
+
+A relative `spec` path resolves against the working directory. `spec` also takes the same
+structure as an object, `{ generation: 1, rooms: { 'ticket-sale': { capacity: 500 } } }`.
 
 `forRootAsync({ imports, inject, useFactory })` is available when the options come from another
 module. `useClass` / `useExisting` accept a `TurnwayOptionsFactory`.
@@ -46,18 +102,9 @@ module. `useClass` / `useExisting` accept a `TurnwayOptionsFactory`.
 You can also hand over an existing client with `redis: { client }`. The library closes only the
 connections it created; an injected client stays open after the module shuts down.
 
-### Room options
-
-| Option | Default | Meaning |
-|---|---|---|
-| `capacity` | required | Maximum number of concurrent admitted sessions |
-| `waitingTtlMs` | `60000` | How long a waiting pass stays valid without a heartbeat |
-| `sessionTtlMs` | `60000` | How long an admitted session stays valid without a heartbeat |
-| `maxSessionDurationMs` | `600000` | Hard limit on a session, measured from first admission |
-| `finishedRetentionMs` | `60000` | How long finished passes are kept before deletion |
-
 Admission runs as a background job inside the module: `admission: { enabled, intervalMs,
-batchSize, expiryScanLimit, maxBackoffMs }`. Turn `enabled` off on instances that should not
+batchSize, expiryScanLimit, maxBackoffMs }`. Each run covers every room in the applied spec,
+including rooms added by a newer generation. Turn `enabled` off on instances that should not
 promote, and call `runAdmission(roomId)` yourself when you need to control timing.
 
 ### Heartbeats and expiry
@@ -67,7 +114,7 @@ A waiting pass expires 60 seconds after joining by default. Each heartbeat renew
 tab closes, the pass expires and the user loses their place. Rejoining after expiry creates a new
 pass at the back of the queue.
 
-After admission, heartbeats extend `sessionTtlMs` without exceeding `maxSessionDurationMs`,
+After admission, heartbeats extend `session` without exceeding `maxStay`,
 measured from the first admission. Heartbeats cannot revive an expired pass. Use `leave()` to
 cancel a wait or release an admitted session early.
 
@@ -76,7 +123,7 @@ bounded per operation; pending deletion does not hold a slot. Expired waiting en
 affect the reported queue position until cleaned up.
 
 Choose a heartbeat interval shorter than the applicable TTL, allowing for network delays.
-Setting `waitingTtlMs` to 24 hours still renews it on each heartbeat; it does not impose a fixed
+Setting `waiting` to `24h` still renews it on each heartbeat; it does not impose a fixed
 24-hour deadline from joining.
 
 ## Without NestJS
@@ -86,7 +133,7 @@ import { createTurnway } from 'turnway/standalone';
 
 const turnway = await createTurnway({
   redis: { url: process.env.REDIS_URL! },
-  rooms: [{ roomId: 'ticket-sale', capacity: 500 }],
+  spec: './rooms.yaml',
 });
 
 await turnway.service.join('ticket-sale', userId);
@@ -95,7 +142,7 @@ await turnway.service.join('ticket-sale', userId);
 await turnway.close();
 ```
 
-`createTurnway()` registers the config and starts the admission worker when enabled before
+`createTurnway()` applies the spec and starts the admission worker when enabled before
 resolving. It loads no NestJS packages. The handle exposes the same
 `service` described below.
 
@@ -128,7 +175,8 @@ export class TicketService {
 | `heartbeat(roomId, userId, passId)` | Extends a valid session, never revives an expired one |
 | `leave(roomId, userId, passId)` | Cancels a wait or ends a session |
 | `assertAdmitted(roomId, userId, passId)` | The active session, or throws `NotAdmittedError` |
-| `stats(roomId)` | Valid waiting and admitted counts |
+| `status(roomId)` | Applied settings, phase, generations, valid waiting and admitted counts |
+| `rooms()` | Room ids in the applied spec, draining rooms included |
 | `runAdmission(roomId)` | Runs one admission pass on demand |
 
 State is a discriminated union on `state`: `WAITING`, `ADMITTED`, `LEFT`, `EXPIRED`.
@@ -153,8 +201,11 @@ Waiting and expiry are returned as pass states. `assertAdmitted()` throws `NotAd
 for a waiting or finished pass; a deleted pass produces `PassNotFoundError`. Every library error
 extends `WaitingRoomError` and carries a `code`:
 
-`INVALID_ARGUMENT`, `ROOM_NOT_REGISTERED`, `ROOM_CONFIG_CONFLICT`, `PASS_NOT_FOUND`,
-`PASS_OWNER_MISMATCH`, `NOT_ADMITTED`, `STORAGE_FAILURE`.
+`INVALID_ARGUMENT`, `ROOM_NOT_REGISTERED`, `ROOM_DRAINING`, `GENERATION_CONFLICT`,
+`PASS_NOT_FOUND`, `PASS_OWNER_MISMATCH`, `NOT_ADMITTED`, `STORAGE_FAILURE`.
+
+An invalid spec, including a YAML syntax error with its line, fails startup with
+`INVALID_ARGUMENT`.
 
 HTTP status codes and `HttpException` are not part of the public contract — map errors to
 responses in your own application.

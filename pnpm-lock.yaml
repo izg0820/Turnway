@@ -49,6 +49,10 @@ importers:
         version: 5.9.3
 
   packages/turnway:
+    dependencies:
+      yaml:
+        specifier: ^2.8.1
+        version: 2.8.1
     devDependencies:
       '@nestjs/common':
         specifier: ^11.0.0
@@ -1023,6 +1027,11 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  yaml@2.8.1:
+    resolution: {integrity: sha512-lcYcMxX2PO9XMGvAJkJ3OsNMw+/7FKes7/hgerGUYWIoWu5j/+YQqcZr5JnPZWzOsEBgMbSbiSTn/dv/69Mkpw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
 snapshots:
 
   '@borewit/text-codec@0.2.2': {}
@@ -1879,3 +1888,5 @@ snapshots:
       stackback: 0.0.2
 
   wrappy@1.0.2: {}
+
+  yaml@2.8.1: {}

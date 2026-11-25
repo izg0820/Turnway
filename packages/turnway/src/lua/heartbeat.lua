@@ -1,12 +1,14 @@
 -- Heartbeat. Extends live sessions only; an expired session is never revived.
--- ARGV: [1] prefix, [2] userId, [3] passId, [4] waitingTtlMs, [5] sessionTtlMs,
---       [6] retentionMs, [7] pruneLimit
+-- ARGV: [1] prefix, [2] userId, [3] passId, [4] pruneLimit
 local userId = ARGV[2]
 local passId = ARGV[3]
-local waitingTtl = tonumber(ARGV[4])
-local sessionTtl = tonumber(ARGV[5])
-local retention = tonumber(ARGV[6])
-local pruneLimit = tonumber(ARGV[7])
+local pruneLimit = tonumber(ARGV[4])
+
+local cfg = load_config('waitingTtlMs', 'sessionTtlMs', 'finishedRetentionMs')
+if not cfg then return fail('ROOM_NOT_REGISTERED') end
+local waitingTtl = cfg.waitingTtlMs
+local sessionTtl = cfg.sessionTtlMs
+local retention = cfg.finishedRetentionMs
 
 local now = now_ms()
 prune_expired(now, pruneLimit, retention)

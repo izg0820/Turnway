@@ -1,12 +1,35 @@
 -- Shared helpers prepended to every room script.
--- KEYS: [1] seq, [2] waiting, [3] waiting-expiry, [4] active
+-- KEYS: [1] seq, [2] waiting, [3] waiting-expiry, [4] active, [5] config, [6] registry
 -- ARGV[1] is always the room key prefix.
 
 local KEY_SEQ = KEYS[1]
 local KEY_WAITING = KEYS[2]
 local KEY_WAITING_EXPIRY = KEYS[3]
 local KEY_ACTIVE = KEYS[4]
+local KEY_CONFIG = KEYS[5]
+local KEY_REGISTRY = KEYS[6]
 local PREFIX = ARGV[1]
+
+-- Applied room config, the single source of truth for capacity and TTLs.
+-- Reads only the requested fields, since this runs on every hot-path call.
+-- `phase` is always read: apply writes it for every room, so nil means the room is not in the spec.
+-- Returns a field-name to value table, numbers already converted
+local function load_config(...)
+  local fields = { 'phase', ... }
+  local values = redis.call('HMGET', KEY_CONFIG, unpack(fields))
+  if not values[1] then return nil end
+
+  local cfg = { phase = values[1] }
+  for i = 2, #fields do
+    -- roomId stays a string: an id like '007' must not turn into 7
+    if fields[i] == 'roomId' then
+      cfg.roomId = values[i]
+    else
+      cfg[fields[i]] = tonumber(values[i])
+    end
+  end
+  return cfg
+end
 
 -- Epoch ms from Redis TIME. Keeps expiry decisions off each instance's clock
 local function now_ms()

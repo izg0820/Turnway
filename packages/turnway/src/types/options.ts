@@ -1,25 +1,52 @@
 import type { Redis, RedisOptions } from 'ioredis';
 
-/** Configuration for a single room */
-export interface RoomOptions {
-  /** 1–64 characters: letters, digits, dots, underscores or hyphens; first character alphanumeric */
-  roomId: string;
+/** Duration as a unit string ('500ms', '60s', '10m', '1h') or a millisecond integer */
+export type Duration = string | number;
+
+/** Desired state of one room, keyed by room id in the spec */
+export interface RoomSpec {
   /** Concurrent admission limit, counted in active sessions */
   capacity: number;
-  /** Waiting pass TTL in ms, renewed by heartbeat. Defaults to 60_000 */
-  waitingTtlMs?: number;
-  /** Admitted session lifetime in ms, extended by heartbeats. Defaults to 60_000 */
-  sessionTtlMs?: number;
-  /** Max stay in ms measured from first admission. Defaults to 600_000 */
-  maxSessionDurationMs?: number;
-  /** Retention of finished passes in ms. Defaults to 60_000 */
-  finishedRetentionMs?: number;
+  /** Waiting pass TTL, renewed by heartbeat. Defaults to 60s */
+  waiting?: Duration;
+  /** Admitted session lifetime, extended by heartbeats. Defaults to 60s */
+  session?: Duration;
+  /** Max stay measured from first admission. Defaults to 10m */
+  maxStay?: Duration;
+  /** Retention of finished passes. Defaults to 60s */
+  retention?: Duration;
 }
 
-/** Validated, frozen room configuration with defaults applied */
-export type ResolvedRoomOptions = Readonly<Required<RoomOptions>>;
+/**
+ * Declared state of every room.
+ * A higher generation replaces the applied spec; rooms left out are drained and removed.
+ */
+export interface TurnwaySpec {
+  /** Positive integer. Raise it whenever the rooms change */
+  generation: number;
+  /** Room id to room spec. At least one is required */
+  rooms: Record<string, RoomSpec>;
+}
 
-/** Admission worker configuration */
+/** Validated room spec with defaults applied, in milliseconds */
+export interface ResolvedRoom {
+  readonly roomId: string;
+  readonly capacity: number;
+  readonly waitingTtlMs: number;
+  readonly sessionTtlMs: number;
+  readonly maxSessionDurationMs: number;
+  readonly finishedRetentionMs: number;
+}
+
+/** Validated spec */
+export interface ResolvedSpec {
+  readonly generation: number;
+  readonly rooms: ReadonlyMap<string, ResolvedRoom>;
+  /** Canonical JSON of the rooms. Equal specs produce equal bodies */
+  readonly body: string;
+}
+
+/** Admission worker configuration. Per process, not part of the spec */
 export interface AdmissionOptions {
   /** Start the worker during initialization. Defaults to true */
   enabled?: boolean;
@@ -28,7 +55,7 @@ export interface AdmissionOptions {
   /** Max users admitted per run. Defaults to 50 */
   batchSize?: number;
   /**
-   * Per-room limit for the initial expiry cleanup. Defaults to 100.
+   * Per-room limit for expiry cleanup in each run. Defaults to 100.
    * Admission may also remove expired passes while scanning the queue head.
    */
   expiryScanLimit?: number;
@@ -70,8 +97,8 @@ export interface WaitingRoomLogger {
 export interface TurnwayModuleOptions {
   /** An existing Redis connection, or how to create one */
   redis: RedisConnectionOptions;
-  /** Rooms to register. At least one is required */
-  rooms: RoomOptions[];
+  /** Path to a rooms YAML file, or the spec itself */
+  spec: string | TurnwaySpec;
   /** Admission worker configuration */
   admission?: AdmissionOptions;
   /** Redis key prefix. Defaults to 'wr' */
@@ -82,7 +109,7 @@ export interface TurnwayModuleOptions {
 
 export interface ResolvedTurnwayOptions {
   redis: RedisConnectionOptions;
-  rooms: Map<string, ResolvedRoomOptions>;
+  spec: ResolvedSpec;
   admission: ResolvedAdmissionOptions;
   keyPrefix: string;
   logger?: WaitingRoomLogger;
