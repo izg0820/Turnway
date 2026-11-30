@@ -32,7 +32,7 @@ export async function createTurnway(options: TurnwayOptions): Promise<Turnway> {
   const connection = createRedisConnection(resolved.redis);
   defineScripts(connection.client);
 
-  const store = new TurnwayStore(connection.client, resolved.keyPrefix);
+  const store = new TurnwayStore(connection.client, resolved.keyPrefix, resolved.replicaAcks);
   const runner = new AdmissionRunner(store, resolved.spec, resolved.admission, logger);
   const runtime = new TurnwayRuntime(resolved, store, runner, connection, logger);
 

@@ -103,6 +103,12 @@ export interface TurnwayModuleOptions {
   admission?: AdmissionOptions;
   /** Redis key prefix. Defaults to 'wr' */
   keyPrefix?: string;
+  /**
+   * Replicas that must acknowledge a join, heartbeat, leave, or admission before it is reported
+   * as done; otherwise the call fails with STORAGE_FAILURE. Defaults to 1, so startup fails
+   * against a primary with fewer connected replicas. Pass 0 for a Redis without replicas
+   */
+  replicaAcks?: number;
   /** Defaults to NestJS Logger in the module, or stderr logging in createTurnway() */
   logger?: WaitingRoomLogger;
 }
@@ -112,5 +118,6 @@ export interface ResolvedTurnwayOptions {
   spec: ResolvedSpec;
   admission: ResolvedAdmissionOptions;
   keyPrefix: string;
+  replicaAcks: number;
   logger?: WaitingRoomLogger;
 }

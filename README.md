@@ -11,7 +11,8 @@ It is intended for ticket sales, course registration, limited product drops, and
 > **Status: library core implemented.** Queue, admission, session lifecycle, and admission
 > verification are done and covered by unit and real-Redis integration tests
 > (`packages/turnway`). A local load-testing script and a browser demo are available.
-> Production failure validation remains incomplete, and the package is not published to npm.
+> Failover has been tested locally with fault injection, not in production, and the package is not
+> published to npm.
 
 ## What it provides
 
@@ -96,4 +97,4 @@ the raw results.
 - Capacity is measured in active user sessions, not requests per second.
 - A disconnected user may hold a slot until their session expires.
 - Admission follows the order in which joins are processed by Redis.
-- Targets a single Redis instance. Failure recovery has not been validated, and performance has only been measured locally (see [Performance](#performance)).
+- Targets one Redis primary, optionally with Sentinel failover. Failover has been tested only locally with fault injection ([chaos/](chaos/README.md)), and performance has only been measured locally (see [Performance](#performance)).

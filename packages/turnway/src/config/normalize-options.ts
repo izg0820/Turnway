@@ -98,11 +98,19 @@ export function normalizeOptions(options: TurnwayModuleOptions): ResolvedTurnway
     );
   }
 
+  const replicaAcks = options.replicaAcks ?? 1;
+  if (typeof replicaAcks !== 'number' || !Number.isInteger(replicaAcks) || replicaAcks < 0) {
+    throw new InvalidArgumentError('"replicaAcks" must be a non-negative integer.', {
+      replicaAcks,
+    });
+  }
+
   return {
     redis: options.redis,
     spec: resolveSpec(options.spec),
     admission: normalizeAdmission(options.admission),
     keyPrefix,
+    replicaAcks,
     logger: options.logger,
   };
 }

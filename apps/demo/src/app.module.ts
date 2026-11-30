@@ -12,6 +12,8 @@ import { DemoController } from './demo.controller';
       // Resolved from dist/, so the path does not depend on the working directory
       spec: join(__dirname, '..', 'rooms.yaml'),
       admission: { enabled: true, intervalMs: 1_000, batchSize: 10 },
+      // The demo runs on one Redis without replicas
+      replicaAcks: 0,
     }),
   ],
   controllers: [DemoController],

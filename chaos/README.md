@@ -1,13 +1,13 @@
 # Fault injection
 
-Runs simulated users against a Redis primary, one replica, and three Sentinels, injects one
+Runs simulated users against a Redis primary, two replicas, and three Sentinels, injects one
 fault per scenario, and checks what the clients observed.
 
 ## Invariants
 
 | Check | Violation |
 |---|---|
-| Capacity | More passes seen admitted at the same moment than the room capacity |
+| Capacity | More passes seen admitted, or let through by `assertAdmitted()`, at the same moment than the room capacity |
 | Order | A pass with a lower join sequence was admitted later, or was still waiting well after the other got in |
 | Sequence rollback | A fresh join that started after another finished got a sequence not above it: a failover dropped acknowledged writes |
 | Eviction | An admitted pass ended without leaving while heartbeats were still landing (lost by Redis, or expired early) |
@@ -20,6 +20,20 @@ such retries are excluded from the rollback check and counted as `ambiguousJoins
 
 Every check uses what the clients saw, so the counts are a lower bound.
 
+## Protected calls
+
+The order and rollback checks count violating pairs with a sort and a sweep, not by comparing
+every pair, so a run with hundreds of thousands of passes checks in about a second. Reports keep
+the count and up to five sample pairs.
+
+While a pass is admitted, its user also calls `assertAdmitted()` every heartbeat interval, as
+the application would before protected work. A call that passes extends the pass's admitted
+interval, so the capacity check also catches a stale or cut-off primary letting someone through.
+`protectedCalls` counts passes and failures.
+
+These extra calls add load (`calls.protectedPerSecond`), so call counts are not comparable with
+runs from before they were added. `instances` breaks failures down per Turnway instance.
+
 ## Scenarios
 
 | Name | Fault |
@@ -28,13 +42,21 @@ Every check uses what the clients saw, so the counts are a lower bound.
 | `pause-under-detection` | Primary paused 1.5 s, shorter than Sentinel's 3 s down-after |
 | `pause-past-detection` | Primary paused 8 s; Sentinel fails over while the old primary is frozen |
 | `kill-primary` | Primary killed; Sentinel fails over; the old primary restarts 10 s later as a replica |
+| `kill-primary-heavy` | `kill-primary` with 5-15 s holds, several times the admission and leave rate |
+| `partition-primary` | Primary cut off from the replicas and Sentinels for 12 s by iptables. Every Turnway instance can still reach it; the last one also loses its Sentinel connections, so it stays on the old primary until Sentinel demotes it |
+| `partition-primary-min-replicas` | Same, with `min-replicas-to-write 1` and `min-replicas-max-lag 1` on every node |
+| `partition-primary-replica-acks` | Same, with Turnway's `replicaAcks: 1` as well |
+| `kill-primary-replica-acks` | `kill-primary` with both settings |
 
-Workload: 120 users over 3 Turnway instances, capacity 20, 10 s TTLs, 1 s heartbeats, 45 s run,
-fault at 15 s.
+Workload: one room, 200,000 users over 3 Turnway instances, capacity 5,000. Users arrive over
+the first 10 s, poll every 10 s while waiting, and heartbeat every 2 s once admitted, holding
+30-60 s. Waiting and session TTLs are 30 s; the session TTL counts from admission, so it has to
+outlast the waiting poll that reports it. 240 s run, fault at 60 s.
 
 ## Run
 
-Requires Docker. Uses ports 6410-6411 and 26410-26412.
+Requires Docker. Uses ports 6410-6412 and 26410-26412. The partition scenarios start a sidecar
+that installs iptables with `apk`, so they need network access.
 
 ```sh
 pnpm build

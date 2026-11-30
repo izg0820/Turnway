@@ -236,12 +236,72 @@ and limits.
 - Capacity is measured in active sessions, not requests per second.
 - A disconnected user holds a slot until the session expires.
 - Admission follows the order in which joins are processed by Redis.
-- Targets a single Redis instance. Redis Cluster is not supported.
+- Targets one Redis primary, optionally with Sentinel failover (see [Failover](#failover)). Redis Cluster is not supported.
 - `position` is an upper bound: expired waiters that have not been cleaned up yet can still be
   counted ahead of you.
 - Throughput has not been measured. Treat the default timings as starting points.
 
 ## Redis requirements
 
-Waiting state is the source of truth, so the instance must not evict it: run with
-`maxmemory-policy noeviction`, and enable AOF persistence if you need state to survive a restart.
+Redis 7.0 or later. Waiting state is the source of truth, so the instance must not evict it: run
+with `maxmemory-policy noeviction`, and enable AOF persistence if you need state to survive a
+restart.
+
+Turnway fails closed. When Redis cannot be reached, or refuses writes, every call throws
+`STORAGE_FAILURE`, `assertAdmitted()` included, so nothing is let through on stale or unknown
+state. Redis refuses writes on a replica, when out of memory, and on a primary short of
+`min-replicas-to-write`; Turnway's scripts are declared as writing, so Redis refuses its reads
+there too.
+
+### Failover
+
+For failover, run Redis Sentinel with at least two replicas and set this on every node, since any
+of them can become the primary:
+
+```
+min-replicas-to-write 1
+min-replicas-max-lag 1
+```
+
+At startup, Turnway logs a warning if the primary has replicas but `min-replicas-to-write` is
+off. It reads `INFO replication` for this; if that command is disabled, the check is skipped.
+
+The setting still lets a cut-off primary acknowledge writes for up to about two seconds, until
+it notices the replicas are gone. To close that gap, pass `replicaAcks: 1`: after each join,
+heartbeat, leave, and admission, Turnway runs `WAIT 1 1000` and fails the call with
+`STORAGE_FAILURE` unless a replica has the write. The write may still have landed on the
+primary, so a retried `join()` returns the same pass and a retried `leave()` changes nothing.
+Reads are not waited on.
+
+`WAIT` holds the connection until a replica answers, which costs throughput. With one local
+replica and 500,000 users (one run each): `join()` throughput fell from 42,841/s to 36,166/s; at
+10,000 calls/s latency was unchanged; at 25,000 calls/s the p99 rose from 9.8 ms to 70 ms, and
+131 ms for heartbeats.
+
+Replication is asynchronous, so a failover can drop writes Redis already acknowledged. The main
+risk is a primary cut off from its replicas and Sentinels while application servers can still
+reach it. It keeps accepting joins, leaves, and admissions until it is demoted, and that work is
+discarded when it rejoins. With the setting, it refuses writes (`NOREPLICAS`, surfaced as
+`STORAGE_FAILURE`) once no replica has acknowledged within the lag. Short of that, writes are
+still lost. Application servers on its side get errors until the partition heals and Sentinel
+demotes it. With only one replica, losing that replica stops all writes, hence two.
+
+Measured locally with the [fault-injection harness](https://github.com/izg0820/TurnWay/blob/main/chaos/README.md)
+(one primary, two replicas, three Sentinels, 3 Turnway instances, one run each):
+
+| Fault | Result |
+|---|---|
+| Primary killed, or paused past detection | No acknowledged write lost, and no more than capacity admitted or let through by `assertAdmitted()`. Calls failed for 4.6-4.7 s |
+| Primary killed at about 1,200 calls/s | Same |
+| Primary partitioned 12 s, no `min-replicas` | The old primary took writes for 22 s, until Sentinel demoted it 10 s after the partition healed. Those writes were lost, and 38 users were seen admitted at once in a room of 20 |
+| Same, with the setting above | The old primary took writes for 1.9 s, and those were lost: 10 waiting users lost their place. Capacity held. The instance on its side failed calls for 20 s |
+| Same, with `replicaAcks: 1` as well | No violation: no write reported as done was lost, and no waiting user lost their place. The instance on the old primary's side failed calls for 21 s, the others for 3 s |
+| Primary killed, with both settings | No violation. Calls failed for 3.3 s |
+
+Each fault was run once, on one machine with no network latency. The results show these paths
+can work, not how often they fail. Not tested: latency and packet loss, partitions between
+Sentinels, clock skew, and Redis Cluster.
+
+The ioredis client in those runs used `sentinels`, `failoverDetector: true`,
+`commandTimeout: 2000`, and `maxRetriesPerRequest: 1`, so an outage surfaces as an error
+within seconds instead of a hung request.

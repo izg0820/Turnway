@@ -1,6 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Redis } from 'ioredis';
+import { AdmissionRunner } from '../../src/admission/admission-runner';
+import { normalizeOptions } from '../../src/config/normalize-options';
+import { TurnwayStore } from '../../src/core/turnway.store';
+import { defineScripts } from '../../src/redis/script-loader';
+import { TurnwayService } from '../../src/turnway.service';
 import {
+  InvalidArgumentError,
   NotAdmittedError,
   PassNotFoundError,
   PassOwnerMismatchError,
@@ -9,6 +16,7 @@ import {
 import {
   createHarness,
   REDIS_URL,
+  silentLogger,
   sleep,
   TEST_ROOM_ID,
   specOf,
@@ -207,6 +215,89 @@ describe('Phase 04 — storage failure', () => {
       await waitForReady(client).catch(() => undefined);
       await harness.close();
       client.disconnect();
+    }
+  });
+
+  it('fails every call on a primary that cannot reach its replicas', async () => {
+    const harness = await createHarness();
+    const pass = await harness.service.join(TEST_ROOM_ID, 'user-1');
+    await harness.service.runAdmission(TEST_ROOM_ID);
+
+    // The test Redis has no replicas, so requiring one reproduces an isolated primary
+    const [, previous] = (await harness.redis.config('GET', 'min-replicas-to-write')) as string[];
+    await harness.redis.config('SET', 'min-replicas-to-write', '1');
+    try {
+      const calls = {
+        join: () => harness.service.join(TEST_ROOM_ID, 'user-2'),
+        check: () => harness.service.check(TEST_ROOM_ID, 'user-1', pass.passId),
+        heartbeat: () => harness.service.heartbeat(TEST_ROOM_ID, 'user-1', pass.passId),
+        assertAdmitted: () => harness.service.assertAdmitted(TEST_ROOM_ID, 'user-1', pass.passId),
+        leave: () => harness.service.leave(TEST_ROOM_ID, 'user-1', pass.passId),
+      };
+      for (const [name, call] of Object.entries(calls)) {
+        const error = await call().then(
+          () => undefined,
+          (caught: unknown) => caught,
+        );
+        expect(error, name).toBeInstanceOf(StorageFailureError);
+      }
+    } finally {
+      await harness.redis.config('SET', 'min-replicas-to-write', previous ?? '0');
+      await harness.close();
+    }
+  });
+
+  it('refuses to start, writing nothing, with fewer replicas than replicaAcks', async () => {
+    // The test Redis has no replicas
+    const keyPrefix = `turnway-test-${randomUUID().slice(0, 8)}`;
+    const error = await createHarness({ keyPrefix, replicaAcks: 1 }).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(InvalidArgumentError);
+    const redis = new Redis(REDIS_URL);
+    try {
+      expect(await redis.keys(`${keyPrefix}:*`)).toEqual([]);
+    } finally {
+      await redis.quit();
+    }
+  });
+
+  it('fails writes no replica acknowledged, and still answers reads', async () => {
+    // The test Redis has no replicas, so no write can be acknowledged
+    // Each failed WAIT takes 1 s, so the default 2 s TTLs would expire the pass mid-test
+    const spec = specOf([testRoom({ waiting: '30s', session: '30s', maxStay: '30s', retention: '30s' })]);
+    const plain = await createHarness({ spec });
+    // Built by hand: startup refuses replicaAcks above the connected replicas, and this reproduces
+    // a replica lost after startup
+    const client = new Redis(REDIS_URL);
+    defineScripts(client);
+    const resolved = normalizeOptions({ redis: { client }, spec, keyPrefix: plain.keyPrefix, replicaAcks: 1 });
+    const store = new TurnwayStore(client, resolved.keyPrefix, resolved.replicaAcks);
+    const logger = silentLogger();
+    const runner = new AdmissionRunner(store, resolved.spec, resolved.admission, logger);
+    const harness = { service: new TurnwayService(resolved, store, runner, logger) };
+    try {
+      const pass = await plain.service.join(TEST_ROOM_ID, 'user-1');
+      await plain.service.runAdmission(TEST_ROOM_ID);
+
+      const writes = {
+        join: () => harness.service.join(TEST_ROOM_ID, 'user-2'),
+        heartbeat: () => harness.service.heartbeat(TEST_ROOM_ID, 'user-1', pass.passId),
+        runAdmission: () => harness.service.runAdmission(TEST_ROOM_ID),
+        leave: () => harness.service.leave(TEST_ROOM_ID, 'user-1', pass.passId),
+      };
+      for (const [name, call] of Object.entries(writes)) {
+        const error = await call().then(
+          () => undefined,
+          (caught: unknown) => caught,
+        );
+        expect(error, name).toBeInstanceOf(StorageFailureError);
+      }
+
+      // The leave above ran on Redis even though it was reported as failed
+      expect((await harness.service.check(TEST_ROOM_ID, 'user-1', pass.passId)).state).toBe('LEFT');
+    } finally {
+      await client.quit();
+      await plain.close();
     }
   });
 

@@ -24,21 +24,29 @@ export function commandName(script: ScriptName): string {
   return `turnway_${script.replace(/-/g, '_')}`;
 }
 
+/**
+ * Redis 7 shebang without the no-writes flag. Redis then refuses the whole script up front,
+ * reads included, when it cannot write: a primary short of min-replicas-to-write (cut off from
+ * its replicas), a replica, or out of memory. Without it, read-only scripts would keep
+ * answering from a cut-off primary's stale state
+ */
+const SHEBANG = '#!lua';
+
 function read(dir: string, name: string): string {
   return readFileSync(join(dir, `${name}.lua`), 'utf8');
 }
 
-/** Return the script sources with the prelude merged in */
+/** Return the script sources with the shebang and prelude merged in */
 export function loadScriptSources(): Record<ScriptName, string> {
   const dir = join(__dirname, '..', 'lua');
   const prelude = read(dir, '_prelude');
   const sources = {} as Record<ScriptName, string>;
 
   for (const name of ROOM_SCRIPTS) {
-    sources[name] = `${prelude}\n\n-- ${name}.lua\n${read(dir, name)}`;
+    sources[name] = `${SHEBANG}\n${prelude}\n\n-- ${name}.lua\n${read(dir, name)}`;
   }
   // Apply spans every room, so it runs without the per-room prelude
-  sources.apply = read(dir, 'apply');
+  sources.apply = `${SHEBANG}\n${read(dir, 'apply')}`;
 
   return sources;
 }

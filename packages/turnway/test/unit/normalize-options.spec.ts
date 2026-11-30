@@ -159,6 +159,16 @@ describe('normalizeOptions', () => {
     expect(resolved.keyPrefix).toBe('wr');
   });
 
+  it('defaults replicaAcks to 1 and accepts a non-negative integer', () => {
+    expect(normalizeOptions(baseOptions()).replicaAcks).toBe(1);
+    expect(normalizeOptions({ ...baseOptions(), replicaAcks: 0 }).replicaAcks).toBe(0);
+    for (const value of [-1, 1.5, '1']) {
+      expect(() => normalizeOptions({ ...baseOptions(), replicaAcks: value as never })).toThrow(
+        InvalidArgumentError,
+      );
+    }
+  });
+
   it('requires a spec', () => {
     expect(() => normalizeOptions({ ...baseOptions(), spec: undefined as never })).toThrow(
       InvalidArgumentError,

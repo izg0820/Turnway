@@ -25,6 +25,9 @@ assert.equal(percentiles([]), null);
 const smoke = process.argv.includes('--smoke');
 const poll10s = process.argv.includes('--poll-10s');
 const multiRoom = process.argv.includes('--multi-room');
+// Replicas each write waits for (WAIT); needs a replica attached to the Redis on 6400
+const acksFlag = process.argv.indexOf('--replica-acks');
+const replicaAcks = acksFlag === -1 ? 0 : Number(process.argv[acksFlag + 1]);
 const population = smoke ? 1000 : 500_000;
 const durationMs = poll10s ? 60_000 : smoke ? 2000 : 20_000;
 const rates = poll10s ? [population / 10] : smoke ? [1000] : [10_000, 25_000, 50_000, 100_000];
@@ -52,12 +55,13 @@ const report = {
     waitingTtlMs: 3_600_000, sessionTtlMs: 3_600_000, capacity: 5000,
     batchSize: 50, expiryScanLimit: 100, admissionIntervalMs: 1000, admissionScope: 'all rooms sequentially per tick, skip overlapping ticks',
     mix: poll10s ? 'check 100%, heartbeat 0%; users evenly staggered over 10 seconds' : 'check 80%, heartbeat 20%',
+    replicaAcks,
     transport: 'public service -> ioredis -> localhost Docker Redis:6400' },
   stages: [],
 };
 const outputDir = new URL('../../../docs/benchmarks/', import.meta.url);
 mkdirSync(outputDir, { recursive: true });
-const output = new URL(`${smoke ? 'smoke' : 'load-500k'}${poll10s ? '-poll-10s' : ''}${multiRoom ? '-multi-room' : ''}-${Date.now()}.json`, outputDir);
+const output = new URL(`${smoke ? 'smoke' : 'load-500k'}${poll10s ? '-poll-10s' : ''}${multiRoom ? '-multi-room' : ''}${replicaAcks ? `-acks${replicaAcks}` : ''}-${Date.now()}.json`, outputDir);
 function save() { writeFileSync(output, JSON.stringify(report, null, 2) + '\n'); }
 async function info() {
   const wanted = /^(redis_version|used_memory|used_memory_peak|used_memory_rss|aof_enabled|aof_current_size|aof_last_write_status|evicted_keys|total_error_replies|used_cpu_sys|used_cpu_user|cmdstat_evalsha|cmdstat_eval):/;
@@ -83,6 +87,7 @@ try {
       spec: { generation: 1, rooms: Object.fromEntries(roomIds.map((roomId) =>
         [roomId, { capacity: 5000, waiting: '1h', session: '1h', maxStay: '1h' }])) },
       admission: { enabled: false },
+      replicaAcks,
     }));
   }
   report.redisBefore = await info();

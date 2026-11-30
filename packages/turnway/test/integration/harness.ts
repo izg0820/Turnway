@@ -58,6 +58,8 @@ export async function createHarness(
         keyPrefix,
         // The test drives promotion timing itself
         admission: { enabled: false, intervalMs: 50, batchSize: 10, expiryScanLimit: 50 },
+        // The test Redis has no replicas
+        replicaAcks: 0,
         logger: silentLogger(),
         ...overrides,
       }),

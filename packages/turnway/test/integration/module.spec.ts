@@ -24,6 +24,8 @@ function moduleOptions(overrides: Partial<TurnwayModuleOptions> = {}): TurnwayMo
     spec: specOf([testRoom()]),
     keyPrefix: `turnway-module-${randomUUID().slice(0, 8)}`,
     admission: { enabled: false },
+    // The test Redis has no replicas
+    replicaAcks: 0,
     logger: silentLogger(),
     ...overrides,
   };

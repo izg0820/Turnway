@@ -12,14 +12,42 @@ import type {
 } from '../types/status';
 import { failureToError, isFailure, toStatus, type RawFailurePayload } from './raw-payload';
 
+/**
+ * Scripts whose writes carry a promise to the user: a place in line, a session extension, a
+ * leave, an admission. Reads, expiry cleanup, and apply (re-applied by the worker) are not waited on
+ */
+const ACKED_SCRIPTS: ReadonlySet<ScriptName> = new Set(['join', 'heartbeat', 'leave', 'promote']);
+
+/**
+ * WAIT timeout. Longer than a healthy replica round trip, shorter than Sentinel's failure
+ * detection, so a cut-off primary fails calls before it is replaced
+ */
+const REPLICA_ACK_TIMEOUT_MS = 1_000;
+
+/** A write waiting for replicas, with the connection epoch from before its script was sent */
+interface AckWaiter {
+  epoch: number;
+  resolve(): void;
+  reject(error: Error): void;
+}
+
 /** Redis script calls and conversion to service results and errors */
 export class TurnwayStore {
   private readonly keyCache = new Map<string, RoomKeys>();
+  /** Bumped on every connection close, so a WAIT that ioredis resent after a reconnect is caught */
+  private connectionEpoch = 0;
+  /** Writes that replied and wait for the next WAIT */
+  private pendingAcks: AckWaiter[] = [];
+  private isAckLoopRunning = false;
 
   constructor(
     private readonly client: Redis,
     private readonly keyPrefix: string,
-  ) {}
+    /** Replicas that must acknowledge each write script before it is reported; 0 is off */
+    private readonly replicaAcks = 0,
+  ) {
+    if (replicaAcks > 0) client.on('close', () => this.connectionEpoch++);
+  }
 
   private get clientKeyPrefix(): string {
     return this.client.options.keyPrefix ?? '';
@@ -42,13 +70,64 @@ export class TurnwayStore {
     args: ScriptArgs<K>,
   ): Promise<ScriptReply<K>> {
     try {
+      const epoch = this.connectionEpoch;
       const raw = await callScript(this.client, script, keys, args);
+      if (this.replicaAcks > 0 && ACKED_SCRIPTS.has(script)) await this.awaitReplicas(epoch);
       // The reply shape is fixed by the Lua script, see ScriptContract
       return JSON.parse(raw) as ScriptReply<K>;
     } catch (error) {
       if (error instanceof WaitingRoomError) throw error;
       throw new StorageFailureError(script, error);
     }
+  }
+
+  /**
+   * Resolve once enough replicas hold this write. A shortfall means the write may exist only on
+   * this node and a failover could drop it, so the call fails instead of reporting a result Redis
+   * might lose.
+   * WAIT covers every write its connection sent before it, so writes that replied before a WAIT
+   * was sent share it (group commit). A write that replied while a WAIT was in flight may have run
+   * after it, so it waits for the next one.
+   * WAIT counts only writes on its own connection: after a reconnect ioredis resends it on a fresh
+   * connection with no writes, possibly to a new primary, where it returns at once. A connection
+   * closed since the script was sent therefore fails the call too
+   */
+  private awaitReplicas(epoch: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.pendingAcks.push({ epoch, resolve, reject });
+      if (this.isAckLoopRunning) return;
+      this.isAckLoopRunning = true;
+      // Deferred past the current I/O callbacks, so replies parsed from one socket read share a WAIT
+      setImmediate(() => void this.runAckLoop());
+    });
+  }
+
+  /** Send one WAIT per group of waiting writes until none are left */
+  private async runAckLoop(): Promise<void> {
+    while (this.pendingAcks.length > 0) {
+      const group = this.pendingAcks;
+      this.pendingAcks = [];
+      let outcome: number | Error;
+      try {
+        outcome = await this.client.wait(this.replicaAcks, REPLICA_ACK_TIMEOUT_MS);
+      } catch (error) {
+        // Covers a synchronous throw too, so the loop never stops with writes left pending
+        outcome = error instanceof Error ? error : new Error(String(error));
+      }
+      for (const waiter of group) this.settleAck(waiter, outcome);
+    }
+    this.isAckLoopRunning = false;
+  }
+
+  private settleAck(waiter: AckWaiter, outcome: number | Error): void {
+    if (outcome instanceof Error) return waiter.reject(outcome);
+    if (this.connectionEpoch !== waiter.epoch) {
+      return waiter.reject(new Error('the connection closed before replicas acknowledged the write'));
+    }
+    if (outcome < this.replicaAcks) {
+      return waiter.reject(new Error(`${outcome} of ${this.replicaAcks} replicas acknowledged the write`));
+    }
+    waiter.resolve();
   }
 
   private roomKeyArgs(roomId: string): { keys: string[]; prefix: string } {
@@ -136,6 +215,11 @@ export class TurnwayStore {
 
     const { ok: _ok, ...status } = payload;
     return { roomId, ...status };
+  }
+
+  /** Raw INFO replication reply, for the startup configuration check */
+  replicationInfo(): Promise<string> {
+    return this.client.info('replication');
   }
 
   /** Room ids in the applied spec, draining rooms included */

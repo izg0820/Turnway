@@ -74,7 +74,7 @@ function coreProviders(): Provider[] {
       useFactory: (
         connection: RedisConnectionRef,
         options: ResolvedTurnwayOptions,
-      ): TurnwayStore => new TurnwayStore(connection.client, options.keyPrefix),
+      ): TurnwayStore => new TurnwayStore(connection.client, options.keyPrefix, options.replicaAcks),
       inject: [RedisConnectionRef, TURNWAY_RESOLVED_OPTIONS],
     },
     {

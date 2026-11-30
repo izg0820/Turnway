@@ -16,6 +16,8 @@ describe('Phase 01 — usage without NestJS', () => {
       spec: specOf([testRoom()]),
       keyPrefix,
       admission: { enabled: false },
+      // The test Redis has no replicas
+      replicaAcks: 0,
       logger: silentLogger(),
     });
   });

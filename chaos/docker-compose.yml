@@ -1,5 +1,7 @@
-# Redis primary + replica + 3 Sentinels for fault injection.
+# Redis primary + 2 replicas + 3 Sentinels for fault injection.
 # Fixed addresses let clients on the host map announced container IPs to published ports (natMap).
+# MIN_REPLICAS / MIN_REPLICAS_MAX_LAG set min-replicas-to-write / -max-lag on every node, since
+# any of them can become the primary; the defaults leave the check off.
 name: turnway-chaos
 
 x-redis: &redis
@@ -16,6 +18,8 @@ x-sentinel: &sentinel
     primary:
       condition: service_healthy
     replica:
+      condition: service_healthy
+    replica-2:
       condition: service_healthy
   # Sentinel rewrites its config file, so it is generated into a writable path at start
   command:
@@ -39,19 +43,29 @@ services:
   primary:
     <<: *redis
     container_name: turnway-chaos-primary
-    command: [redis-server, --maxmemory-policy, noeviction, --appendonly, "yes", --appendfsync, everysec]
+    command: [redis-server, --maxmemory-policy, noeviction, --appendonly, "yes", --appendfsync, everysec, --min-replicas-to-write, "${MIN_REPLICAS:-0}", --min-replicas-max-lag, "${MIN_REPLICAS_MAX_LAG:-10}"]
     ports: ["127.0.0.1:6410:6379"]
     networks: { chaos: { ipv4_address: 172.30.0.10 } }
 
   replica:
     <<: *redis
     container_name: turnway-chaos-replica
-    command: [redis-server, --replicaof, 172.30.0.10, "6379", --maxmemory-policy, noeviction, --appendonly, "yes", --appendfsync, everysec]
+    command: [redis-server, --replicaof, 172.30.0.10, "6379", --maxmemory-policy, noeviction, --appendonly, "yes", --appendfsync, everysec, --min-replicas-to-write, "${MIN_REPLICAS:-0}", --min-replicas-max-lag, "${MIN_REPLICAS_MAX_LAG:-10}"]
     depends_on:
       primary:
         condition: service_healthy
     ports: ["127.0.0.1:6411:6379"]
     networks: { chaos: { ipv4_address: 172.30.0.11 } }
+
+  replica-2:
+    <<: *redis
+    container_name: turnway-chaos-replica-2
+    command: [redis-server, --replicaof, 172.30.0.10, "6379", --maxmemory-policy, noeviction, --appendonly, "yes", --appendfsync, everysec, --min-replicas-to-write, "${MIN_REPLICAS:-0}", --min-replicas-max-lag, "${MIN_REPLICAS_MAX_LAG:-10}"]
+    depends_on:
+      primary:
+        condition: service_healthy
+    ports: ["127.0.0.1:6412:6379"]
+    networks: { chaos: { ipv4_address: 172.30.0.12 } }
 
   sentinel-1:
     <<: *sentinel
