@@ -87,6 +87,8 @@ import { TurnwayModule } from 'turnway';
     TurnwayModule.forRoot({
       redis: { url: process.env.REDIS_URL! },
       spec: './rooms.yaml',
+      // Defaults to 1, which needs a replica; 0 for a Redis without replicas (see Failover)
+      replicaAcks: 0,
     }),
   ],
 })
@@ -134,6 +136,7 @@ import { createTurnway } from 'turnway/standalone';
 const turnway = await createTurnway({
   redis: { url: process.env.REDIS_URL! },
   spec: './rooms.yaml',
+  replicaAcks: 0, // a Redis without replicas (see Failover)
 });
 
 await turnway.service.join('ticket-sale', userId);
@@ -239,7 +242,8 @@ and limits.
 - Targets one Redis primary, optionally with Sentinel failover (see [Failover](#failover)). Redis Cluster is not supported.
 - `position` is an upper bound: expired waiters that have not been cleaned up yet can still be
   counted ahead of you.
-- Throughput has not been measured. Treat the default timings as starting points.
+- Performance has been measured only locally, without HTTP (see [Performance](#performance)).
+  Treat the default timings as starting points.
 
 ## Redis requirements
 
@@ -267,11 +271,15 @@ At startup, Turnway logs a warning if the primary has replicas but `min-replicas
 off. It reads `INFO replication` for this; if that command is disabled, the check is skipped.
 
 The setting still lets a cut-off primary acknowledge writes for up to about two seconds, until
-it notices the replicas are gone. To close that gap, pass `replicaAcks: 1`: after each join,
-heartbeat, leave, and admission, Turnway runs `WAIT 1 1000` and fails the call with
-`STORAGE_FAILURE` unless a replica has the write. The write may still have landed on the
-primary, so a retried `join()` returns the same pass and a retried `leave()` changes nothing.
-Reads are not waited on.
+it notices the replicas are gone. `replicaAcks` closes that gap, and defaults to 1: after each
+join, heartbeat, leave, and admission, Turnway runs `WAIT <replicaAcks> 1000` and fails the call
+with `STORAGE_FAILURE` unless that many replicas have the write. The write may still have landed
+on the primary, so a retried `join()` returns the same pass and a retried `leave()` changes
+nothing. Reads are not waited on.
+
+Because every write would otherwise fail, startup fails with `INVALID_ARGUMENT` when the primary
+has fewer online replicas than `replicaAcks`. Pass `replicaAcks: 0` for a Redis without
+replicas.
 
 `WAIT` holds the connection until a replica answers, which costs throughput. With one local
 replica and 500,000 users (one run each): `join()` throughput fell from 42,841/s to 36,166/s; at
@@ -287,16 +295,17 @@ still lost. Application servers on its side get errors until the partition heals
 demotes it. With only one replica, losing that replica stops all writes, hence two.
 
 Measured locally with the [fault-injection harness](https://github.com/izg0820/TurnWay/blob/main/chaos/README.md)
-(one primary, two replicas, three Sentinels, 3 Turnway instances, one run each):
+(one primary, two replicas, three Sentinels, 3 Turnway instances; one room of capacity 5,000,
+200,000 users, about 22,000 calls/s; one run each):
 
 | Fault | Result |
 |---|---|
-| Primary killed, or paused past detection | No acknowledged write lost, and no more than capacity admitted or let through by `assertAdmitted()`. Calls failed for 4.6-4.7 s |
-| Primary killed at about 1,200 calls/s | Same |
-| Primary partitioned 12 s, no `min-replicas` | The old primary took writes for 22 s, until Sentinel demoted it 10 s after the partition healed. Those writes were lost, and 38 users were seen admitted at once in a room of 20 |
-| Same, with the setting above | The old primary took writes for 1.9 s, and those were lost: 10 waiting users lost their place. Capacity held. The instance on its side failed calls for 20 s |
-| Same, with `replicaAcks: 1` as well | No violation: no write reported as done was lost, and no waiting user lost their place. The instance on the old primary's side failed calls for 21 s, the others for 3 s |
-| Primary killed, with both settings | No violation. Calls failed for 3.3 s |
+| Primary killed, or paused 8 s | No acknowledged write lost, and no more than capacity admitted or let through by `assertAdmitted()`. Calls failed for 4.7 s (killed) and 7.0 s (paused) |
+| Primary killed, with 5-15 s holds | Same. Calls failed for 4.2 s |
+| Primary partitioned 12 s, no `min-replicas` | The old primary took writes for 22 s, until Sentinel demoted it 10 s after the partition healed. Those writes were lost: 1,183 waiting users lost their place, 798 admitted users lost their session, and admission order broke. Capacity held. No call failed |
+| Same, with the setting above | The old primary took writes for 1.6 s, and those were lost: 253 waiting users lost their place and 151 admitted users lost their session. Capacity and admission order held. The instance on its side failed calls for 20 s, the others for 3 s |
+| Same, with `replicaAcks: 1` as well | No violation: no write reported as done was lost, and no waiting user lost their place. The instance on the old primary's side failed calls for 21 s; on the other two, failures spanned 4 s and 37 s |
+| Primary killed, with both settings | No violation. Calls failed for 4.8 s |
 
 Each fault was run once, on one machine with no network latency. The results show these paths
 can work, not how often they fail. Not tested: latency and packet loss, partitions between
