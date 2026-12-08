@@ -101,6 +101,14 @@ structure as an object, `{ generation: 1, rooms: { 'ticket-sale': { capacity: 50
 `forRootAsync({ imports, inject, useFactory })` is available when the options come from another
 module. `useClass` / `useExisting` accept a `TurnwayOptionsFactory`.
 
+Other options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `keyPrefix` | `wr` | Prefix of every Redis key. Give each deployment sharing one Redis its own |
+| `logger` | NestJS `Logger`; stderr in `createTurnway()` | Object with `debug`, `warn`, and `error`, used for background work and configuration failures |
+| `isGlobal` | `false` | `forRoot` / `forRootAsync` only. Registers the module globally |
+
 You can also hand over an existing client with `redis: { client }`. The library closes only the
 connections it created; an injected client stays open after the module shuts down.
 
