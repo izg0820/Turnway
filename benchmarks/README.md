@@ -73,6 +73,14 @@ node packages/turnway/scripts/load-500k.mjs --poll-10s     # 10 s polling
 docker stop turnway-load
 ```
 
+The runs above use `replicaAcks: 0`. Add `--replica-acks N` to wait for N replicas on each write;
+the Redis on 6400 then needs N replicas, for example:
+
+```sh
+docker run -d --rm --name turnway-load-replica --network container:turnway-load redis:7-alpine \
+  redis-server --port 6380 --replicaof 127.0.0.1 6379 --save ''
+```
+
 Add `--smoke` for a 1,000-user run. Each run writes its JSON to `docs/benchmarks/`, which is git-ignored;
 copy a run into `results/` to publish it.
 
