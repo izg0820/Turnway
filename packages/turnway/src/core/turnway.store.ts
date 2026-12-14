@@ -4,6 +4,12 @@ import { buildRoomKeys, registryKey, specKey, type RoomKeys } from '../redis/key
 import { callScript, type ScriptName } from '../redis/script-loader';
 import type { ScriptArgs, ScriptReply } from './script-contract';
 import type { ResolvedSpec } from '../types/options';
+import {
+  DEFAULT_FINISHED_RETENTION_MS,
+  DEFAULT_MAX_SESSION_DURATION_MS,
+  DEFAULT_SESSION_TTL_MS,
+  DEFAULT_WAITING_TTL_MS,
+} from '../config/defaults';
 import type {
   AdmissionRunResult,
   ApplyResult,
@@ -11,6 +17,15 @@ import type {
   WaitingRoomStatus,
 } from '../types/status';
 import { failureToError, isFailure, toStatus, type RawFailurePayload } from './raw-payload';
+
+/** Durations for a draining room whose config was lost. Capacity 0, since it never admits again */
+const DRAIN_DEFAULTS = JSON.stringify({
+  capacity: 0,
+  waitingTtlMs: DEFAULT_WAITING_TTL_MS,
+  sessionTtlMs: DEFAULT_SESSION_TTL_MS,
+  maxSessionDurationMs: DEFAULT_MAX_SESSION_DURATION_MS,
+  finishedRetentionMs: DEFAULT_FINISHED_RETENTION_MS,
+});
 
 /**
  * Scripts whose writes carry a promise to the user: a place in line, a session extension, a
@@ -241,7 +256,7 @@ export class TurnwayStore {
       'apply',
       [specKey(this.keyPrefix), registryKey(this.keyPrefix)],
       // Room config keys are built inside the script, so the client prefix is applied here
-      [`${this.clientKeyPrefix}${this.keyPrefix}`, spec.generation, spec.body],
+      [`${this.clientKeyPrefix}${this.keyPrefix}`, spec.generation, spec.body, DRAIN_DEFAULTS],
     );
 
     if (isFailure(payload)) {

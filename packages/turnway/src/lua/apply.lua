@@ -4,12 +4,14 @@
 --   same generation, new body  -> GENERATION_CONFLICT
 --   higher generation          -> rooms written as Active, rooms left out marked Draining
 -- KEYS: [1] spec, [2] registry
--- ARGV: [1] key prefix with the client prefix applied, [2] generation, [3] canonical rooms JSON
+-- ARGV: [1] key prefix with the client prefix applied, [2] generation, [3] canonical rooms JSON,
+--       [4] JSON of default durations for a draining room whose config was lost
 local KEY_SPEC = KEYS[1]
 local KEY_REGISTRY = KEYS[2]
 local base = ARGV[1]
 local generation = tonumber(ARGV[2])
 local body = ARGV[3]
+local drainDefaults = cjson.decode(ARGV[4])
 
 -- Room config keys are built here, so the client prefix travels in ARGV[1]
 local function config_key(roomId)
@@ -62,8 +64,12 @@ local draining = {}
 for _, roomId in ipairs(redis.call('SMEMBERS', KEY_REGISTRY)) do
   if not declared[roomId] then
     -- roomId too: if the config was lost, promote still needs it to leave the registry
-    redis.call('HSET', config_key(roomId),
-      'roomId', roomId, 'phase', 'Draining', 'generation', generation)
+    local key = config_key(roomId)
+    redis.call('HSET', key, 'roomId', roomId, 'phase', 'Draining', 'generation', generation)
+    -- A lost config leaves no durations; defaults let the room finish draining. Kept ones win
+    for field, value in pairs(drainDefaults) do
+      redis.call('HSETNX', key, field, value)
+    end
     table.insert(draining, roomId)
   end
 end

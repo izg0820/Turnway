@@ -115,6 +115,29 @@ describe('declarative spec', () => {
     await expect(old.service.status(OTHER_ROOM_ID)).rejects.toBeInstanceOf(RoomNotRegisteredError);
   });
 
+  it('a room drains even when its config was lost before it left the spec', async () => {
+    const prefix = newPrefix();
+    const old = await instance(
+      specOf([testRoom(), testRoom({ roomId: OTHER_ROOM_ID, capacity: 1 })], 1),
+      prefix,
+    );
+    const admitted = await old.service.join(OTHER_ROOM_ID, 'u1');
+    const waiting = await old.service.join(OTHER_ROOM_ID, 'u2');
+    await old.service.runAdmission(OTHER_ROOM_ID);
+    await old.redis.del(`${prefix}:{${OTHER_ROOM_ID}}:config`);
+
+    await instance(specOf([testRoom()], 2), prefix);
+
+    expect((await old.service.runAdmission(OTHER_ROOM_ID)).removed).toBe(false);
+    expect((await old.service.check(OTHER_ROOM_ID, 'u2', waiting.passId)).state).toBe('EXPIRED');
+    await expect(
+      old.service.heartbeat(OTHER_ROOM_ID, 'u1', admitted.passId),
+    ).resolves.toMatchObject({ state: 'ADMITTED' });
+
+    await old.service.leave(OTHER_ROOM_ID, 'u1', admitted.passId);
+    expect((await old.service.runAdmission(OTHER_ROOM_ID)).removed).toBe(true);
+  });
+
   it('a later generation can bring a draining room back', async () => {
     const prefix = newPrefix();
     await instance(specOf([testRoom(), testRoom({ roomId: OTHER_ROOM_ID })], 1), prefix);

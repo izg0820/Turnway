@@ -50,7 +50,7 @@ export interface ScriptContract {
     reply: RawRoomStatusPayload | RawFailurePayload;
   };
   apply: {
-    args: [keyPrefix: string, generation: number, body: string];
+    args: [keyPrefix: string, generation: number, body: string, drainDefaults: string];
     reply: RawApplyPayload | RawFailurePayload;
   };
 }
