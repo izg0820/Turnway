@@ -11,8 +11,7 @@ Hono, or a plain script.
 
 > **Status:** the library core is implemented and covered by unit and real-Redis integration
 > tests. A local load-testing script and a [browser demo](https://github.com/izg0820/TurnWay#demo)
-> are available. Production failure validation remains incomplete, and the package is not
-> published to npm.
+> are available. Production failure validation remains incomplete.
 
 ## Install
 
