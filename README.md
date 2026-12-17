@@ -11,8 +11,8 @@ It is intended for ticket sales, course registration, limited product drops, and
 > **Status: library core implemented.** Queue, admission, session lifecycle, and admission
 > verification are done and covered by unit and real-Redis integration tests
 > (`packages/turnway`). A local load-testing script and a browser demo are available.
-> Failover has been tested locally with fault injection, not in production, and the package is not
-> published to npm.
+> Failover has been tested locally with fault injection, not in production. Published to npm as
+> [`turnway`](https://www.npmjs.com/package/turnway).
 
 ## What it provides
 
