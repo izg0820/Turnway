@@ -9,9 +9,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        redis: ['7-alpine', '8-alpine']
+    name: test (redis ${{ matrix.redis }})
     services:
       redis:
-        image: redis:7-alpine
+        image: redis:${{ matrix.redis }}
         ports:
           - 6399:6379
         options: >-
