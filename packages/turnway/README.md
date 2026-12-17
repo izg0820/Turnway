@@ -254,7 +254,8 @@ and limits.
 
 ## Redis requirements
 
-Redis 7.0 or later. Waiting state is the source of truth, so the instance must not evict it: run
+Tested on Redis 7.4 and 8.x; earlier versions are not tested. Use a release that still receives
+security fixes. Waiting state is the source of truth, so the instance must not evict it: run
 with `maxmemory-policy noeviction`, and enable AOF persistence if you need state to survive a
 restart.
 
