@@ -12,7 +12,9 @@ import { DEMO_ROOM_ID } from './constants';
  */
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Demo');
-  const app = await NestFactory.createApplicationContext(AppModule, { abortOnError: false });
+  // A single user walking the flow; simulated users would keep it waiting in line
+  process.env.DEMO_BOTS = '0';
+  const app =await NestFactory.createApplicationContext(AppModule, { abortOnError: false });
   app.enableShutdownHooks();
 
   const turnway = app.get(TurnwayService);

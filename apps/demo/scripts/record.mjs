@@ -1,4 +1,5 @@
-// Browser scenario for the demo: three users, capacity 2. Asserts every step and records a GIF.
+// Browser scenario for the demo: three users joining a full room of 100 kept busy by simulated
+// users. Asserts every step and records a GIF.
 // Requires Redis (pnpm redis:up) and a built demo (pnpm build). The GIF is written only if all assertions pass.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -19,8 +20,10 @@ const baseUrl = `http://localhost:${port}`;
 
 const VIEW = { width: 340, height: 560 };
 const GAP = 12;
-const FRAME_MS = 200;
+const FRAME_MS = 250;
 const STEP_MS = 1200;
+// Waiting behind about 300 simulated users takes roughly 15 s
+const ADMIT_TIMEOUT_MS = 60_000;
 // Longer than five failed 1 s polls, so the client reaches the retry screen mid-action
 const POLL_MS_LIMIT = 7000;
 const WIDTH = VIEW.width * 3 + GAP * 4;
@@ -117,23 +120,26 @@ function callApi(page, method, path) {
   }, [method, path]);
 }
 
+const position = async (page) => Number((await text(page, 'big')).slice(1));
+
 async function scenario([a, b, c]) {
-  await Promise.all([a, b, c].map((page) => waitFor(page, 'admitted', '0 / 2')));
+  // Simulated users fill the room and form a line before anyone joins. The admitted count dips
+  // between admission runs as they leave, so wait on the line instead
+  await Promise.all([a, b, c].map((page) => page.waitForFunction(
+    () => Number(document.getElementById('waiting')?.textContent) >= 200,
+    undefined,
+    { timeout: 15_000 },
+  )));
   await sleep(STEP_MS);
 
-  // Two users fill the capacity, the third waits
-  await a.click('#join');
-  await waitFor(a, 'badge', 'ADMITTED');
-  await sleep(STEP_MS / 2);
-  await b.click('#join');
-  await waitFor(b, 'badge', 'ADMITTED');
-  await sleep(STEP_MS / 2);
-  await c.click('#join');
-  await waitFor(c, 'badge', 'WAITING');
-  assert.equal(await text(c, 'big'), '#1');
-  await waitFor(c, 'waiting', '1');
-  assert.equal(await text(c, 'admitted'), '2 / 2');
-  await sleep(STEP_MS);
+  // All three join a full room and wait in the order they joined
+  for (const page of [a, b, c]) {
+    await page.click('#join');
+    await waitFor(page, 'badge', 'WAITING');
+    await sleep(STEP_MS / 2);
+  }
+  const [first, second, third] = await Promise.all([a, b, c].map(position));
+  assert.ok(first > 1 && first < second && second < third, `positions ${first}, ${second}, ${third}`);
 
   // A waiting user cannot run protected work, and joining again or reloading keeps the same pass
   const waitingPass = await storedPass(c);
@@ -148,7 +154,9 @@ async function scenario([a, b, c]) {
   await waitFor(c, 'badge', 'WAITING');
   assert.equal(await storedPass(c), waitingPass);
 
-  // An admitted user runs protected work, then leaves and frees a slot
+  // The line moves as simulated users leave; the first to join gets in first
+  await waitFor(a, 'badge', 'ADMITTED', ADMIT_TIMEOUT_MS);
+  assert.equal(await text(c, 'badge'), 'WAITING');
   await a.click('#protected');
   await a.locator('#result:not([hidden])').waitFor();
   assert.match(await text(a, 'result'), /^Seat reserved for /);
@@ -156,8 +164,8 @@ async function scenario([a, b, c]) {
   await a.click('#leave');
   await waitFor(a, 'badge', 'LEFT');
 
-  // The waiting user is promoted by the admission worker
-  await waitFor(c, 'badge', 'ADMITTED');
+  await waitFor(b, 'badge', 'ADMITTED', ADMIT_TIMEOUT_MS);
+  await waitFor(c, 'badge', 'ADMITTED', ADMIT_TIMEOUT_MS);
   await sleep(STEP_MS);
   await c.click('#protected');
   await c.locator('#result:not([hidden])').waitFor();
@@ -182,7 +190,7 @@ async function resilience(browser) {
   const page = await context.newPage();
   await page.goto(baseUrl);
   await page.click('#join');
-  await waitFor(page, 'badge', 'ADMITTED');
+  await waitFor(page, 'badge', 'ADMITTED', ADMIT_TIMEOUT_MS);
   const pass = await storedPass(page);
   // Stand-in for a Redis outage: while down, every API call except a held protected call gets 503
   let down = true;
