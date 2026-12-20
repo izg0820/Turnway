@@ -53,6 +53,26 @@ the first 10 s, poll every 10 s while waiting, and heartbeat every 2 s once admi
 30-60 s. Waiting and session TTLs are 30 s; the session TTL counts from admission, so it has to
 outlast the waiting poll that reports it. 240 s run, fault at 60 s.
 
+## Results
+
+One run per scenario on one machine with no network latency (one primary, two replicas, three
+Sentinels, 3 Turnway instances; about 22,000 calls/s):
+
+| Fault | Result |
+|---|---|
+| Primary killed, or paused 8 s | No acknowledged write lost, and no more than capacity admitted or let through by `assertAdmitted()`. Calls failed for 4.7 s (killed) and 7.0 s (paused) |
+| Primary killed, with 5-15 s holds | Same. Calls failed for 4.2 s |
+| Primary partitioned 12 s, no `min-replicas` | The old primary took writes for 22 s, until Sentinel demoted it 10 s after the partition healed. Those writes were lost: 1,183 waiting users lost their place, 798 admitted users lost their session, and admission order broke. Capacity held. No call failed |
+| Same, with `min-replicas-to-write 1` | The old primary took writes for 1.6 s, and those were lost: 253 waiting users lost their place and 151 admitted users lost their session. Capacity and admission order held. The instance on its side failed calls for 20 s, the others for 3 s |
+| Same, with `replicaAcks: 1` as well | No violation: no write reported as done was lost, and no waiting user lost their place. The instance on the old primary's side failed calls for 21 s; on the other two, failures spanned 4 s and 37 s |
+| Primary killed, with both settings | No violation. Calls failed for 4.8 s |
+
+The results show these paths can work, not how often they fail.
+
+The ioredis client in those runs used `sentinels`, `failoverDetector: true`,
+`commandTimeout: 2000`, and `maxRetriesPerRequest: 1`, so an outage surfaces as an error
+within seconds instead of a hung request.
+
 ## Run
 
 Requires Docker. Uses ports 6410-6412 and 26410-26412. The partition scenarios start a sidecar

@@ -7,3 +7,6 @@ coverage/
 *.tgz
 
 .idea
+
+# Copied from the root README by prepack
+packages/turnway/README.md
