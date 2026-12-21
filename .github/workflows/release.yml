@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6399:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later
+      - run: npm install -g npm@^11.5.1
+
+      - name: Check tag matches package version
+        id: version
+        run: |
+          version=$(node -p "require('./packages/turnway/package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package version $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if already published
+        id: published
+        run: |
+          if npm view "turnway@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
+            echo "turnway@${{ steps.version.outputs.version }} is already on npm, skipping"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.published.outputs.skip != 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.published.outputs.skip != 'true'
+        run: pnpm build
+      - if: steps.published.outputs.skip != 'true'
+        run: pnpm typecheck
+      - if: steps.published.outputs.skip != 'true'
+        run: pnpm test
+      - if: steps.published.outputs.skip != 'true'
+        run: npm publish --provenance
+        working-directory: packages/turnway
