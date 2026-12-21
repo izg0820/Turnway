@@ -1,5 +1,7 @@
 # Turnway
 
+[![CI](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml/badge.svg)](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/turnway)](https://www.npmjs.com/package/turnway)
+
 English | [한국어](https://github.com/izg0820/Turnway/blob/main/README.ko.md)
 
 A Redis-backed waiting room for Node.js. Users join a queue, Turnway admits them in arrival order
@@ -12,6 +14,7 @@ and a framework-free entry point for Express, Fastify, Hono, or a plain script.
 > **Status:** the library core is implemented and covered by unit and real-Redis integration
 > tests. Redis failures have been tested only locally, not in production.
 
+- [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [How it works](#how-it-works)
 - [Rooms](#rooms)
@@ -25,6 +28,13 @@ and a framework-free entry point for Express, Fastify, Hono, or a plain script.
 - [Current boundaries](#current-boundaries)
 - [Demo](#demo)
 
+## Requirements
+
+- **Node.js**: `>= 20.11`
+- **Redis**: `7.4` or `8.x`, with `maxmemory-policy noeviction`
+- **ioredis**: `^5.3`
+- **NestJS** (optional): `10` or `11`
+
 ## Quick start
 
 ```bash
@@ -33,9 +43,6 @@ npm install turnway ioredis
 pnpm add turnway ioredis
 yarn add turnway ioredis
 ```
-
-`ioredis` is the only required peer dependency. Turnway needs Redis 7.4 or 8.x running with
-`maxmemory-policy noeviction`.
 
 ```yaml
 # rooms.yaml
@@ -264,6 +271,8 @@ calls per second at p99 9.5 ms, saturating near 50,000. See
 - `position` is an upper bound: expired waiters not yet cleaned up can still count ahead of you.
 - Performance and Redis failures were measured only locally. Treat the default timings as starting
   points.
+- Turnway is at 0.x, so a minor release may change the API. Pin the version and check the
+  [changelog](https://github.com/izg0820/TurnWay/blob/main/CHANGELOG.md) before upgrading.
 
 ## Demo
 

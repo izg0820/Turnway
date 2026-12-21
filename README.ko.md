@@ -1,5 +1,7 @@
 # Turnway
 
+[![CI](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml/badge.svg)](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/turnway)](https://www.npmjs.com/package/turnway)
+
 [English](https://github.com/izg0820/Turnway/blob/main/README.md) | 한국어
 
 Redis 기반 Node.js 대기열 라이브러리입니다.
@@ -13,6 +15,7 @@ Redis 기반 Node.js 대기열 라이브러리입니다.
 > 핵심 기능은 구현했고 단위 테스트와 Redis 통합 테스트로 검증했습니다. Redis 장애 상황은 로컬에서만
 > 시험했고 실서비스에서는 아직 검증하지 않았습니다.
 
+- [요구 사항](#요구-사항)
 - [빠른 시작](#빠른-시작)
 - [동작 방식](#동작-방식)
 - [방 설정](#방-설정)
@@ -26,6 +29,13 @@ Redis 기반 Node.js 대기열 라이브러리입니다.
 - [한계](#한계)
 - [데모](#데모)
 
+## 요구 사항
+
+- **Node.js**: `>= 20.11`
+- **Redis**: `7.4` 또는 `8.x`, `maxmemory-policy noeviction` 설정
+- **ioredis**: `^5.3`
+- **NestJS** (선택): `10` 또는 `11`
+
 ## 빠른 시작
 
 ```bash
@@ -34,9 +44,6 @@ npm install turnway ioredis
 pnpm add turnway ioredis
 yarn add turnway ioredis
 ```
-
-`ioredis`만 있으면 됩니다. Redis는 7.4 또는 8.x를 쓰고, `maxmemory-policy noeviction`으로
-띄워야 합니다.
 
 ```yaml
 # rooms.yaml
@@ -268,6 +275,8 @@ p99 9.5 ms로 처리했고 초당 5만 건 근처에서 한계에 닿았습니�
 - 순번(`position`)은 실제보다 클 수 있습니다. 만료됐지만 아직 안 지워진 사람이 앞에 끼어
   있을 수 있어서입니다.
 - 성능과 Redis 장애 상황은 로컬에서만 측정했습니다. 기본 시간 값은 상황에 맞게 조정하세요.
+- 아직 0.x 버전이라 마이너 버전에서도 API가 바뀔 수 있습니다. 버전을 고정해 두고, 올리기 전에
+  [변경 내역](https://github.com/izg0820/TurnWay/blob/main/CHANGELOG.md)을 확인하세요.
 
 ## 데모
 
