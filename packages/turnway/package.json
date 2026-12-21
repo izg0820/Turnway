@@ -1,6 +1,6 @@
 {
   "name": "turnway",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Redis-backed virtual waiting room for Node.js: FIFO queue, capacity-gated admission, session TTL and heartbeat. NestJS module included, framework-free entry point available.",
   "keywords": [
     "waiting-room",
