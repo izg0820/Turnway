@@ -131,9 +131,11 @@ export class TurnwayRuntime {
     await this.runner.stop();
   }
 
-  /** Close only an owned connection */
+  /** Close only an owned connection, then remove the store's listener from the client */
   async onApplicationShutdown(): Promise<void> {
     await this.connection.close();
+    // An injected client stays open, so the listener the store added to it has to come off
+    this.store.detach();
   }
 
   /** Stop the worker, then close the connection */

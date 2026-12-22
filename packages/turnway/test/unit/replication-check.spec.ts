@@ -40,6 +40,7 @@ function runtime(replicaAcks: number, reply: string | Error) {
       return reply;
     }),
     apply: vi.fn(async () => ({ generation: 1, applied: true, stale: false, draining: [] })),
+    detach: vi.fn(),
   };
   const runner = { start: vi.fn(), stop: vi.fn(async () => {}) };
   const connection = { close: vi.fn(async () => {}) };
@@ -63,6 +64,7 @@ describe('startup replica check', () => {
     expect(store.apply).not.toHaveBeenCalled();
     expect(runner.start).not.toHaveBeenCalled();
     expect(connection.close).toHaveBeenCalled();
+    expect(store.detach).toHaveBeenCalled();
   });
 
   it('does not count a replica still syncing', async () => {

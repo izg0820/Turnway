@@ -1,6 +1,6 @@
 import type { Redis } from 'ioredis';
 import { GenerationConflictError, StorageFailureError, WaitingRoomError } from '../errors';
-import { buildRoomKeys, registryKey, specKey, type RoomKeys } from '../redis/keys';
+import { buildRoomKeys, registryKey, specKey } from '../redis/keys';
 import { callScript, type ScriptName } from '../redis/script-loader';
 import type { ScriptArgs, ScriptReply } from './script-contract';
 import type { ResolvedSpec } from '../types/options';
@@ -48,12 +48,17 @@ interface AckWaiter {
 
 /** Redis script calls and conversion to service results and errors */
 export class TurnwayStore {
-  private readonly keyCache = new Map<string, RoomKeys>();
   /** Bumped on every connection close, so a WAIT that ioredis resent after a reconnect is caught */
   private connectionEpoch = 0;
   /** Writes that replied and wait for the next WAIT */
   private pendingAcks: AckWaiter[] = [];
   private isAckLoopRunning = false;
+  /** Set by detach(): with the close listener gone, a reconnect can no longer be detected */
+  private isDetached = false;
+  /** Kept as a field so detach() can remove exactly this listener */
+  private readonly onClose = (): void => {
+    this.connectionEpoch++;
+  };
 
   constructor(
     private readonly client: Redis,
@@ -61,21 +66,21 @@ export class TurnwayStore {
     /** Replicas that must acknowledge each write script before it is reported; 0 is off */
     private readonly replicaAcks = 0,
   ) {
-    if (replicaAcks > 0) client.on('close', () => this.connectionEpoch++);
+    if (replicaAcks > 0) client.on('close', this.onClose);
+  }
+
+  /**
+   * Remove the listener this store added to the client. The client itself is left open:
+   * an injected one belongs to the caller. Writes that need replica acknowledgement fail from
+   * here on, since a reconnect would go unseen and a resent WAIT could not be told apart
+   */
+  detach(): void {
+    this.isDetached = true;
+    this.client.removeListener('close', this.onClose);
   }
 
   private get clientKeyPrefix(): string {
     return this.client.options.keyPrefix ?? '';
-  }
-
-  private keys(roomId: string): RoomKeys {
-    let keys = this.keyCache.get(roomId);
-    if (!keys) {
-      // ioredis only prefixes KEYS, so the Lua prefix gets the client prefix applied here
-      keys = buildRoomKeys(this.keyPrefix, roomId, this.clientKeyPrefix);
-      this.keyCache.set(roomId, keys);
-    }
-    return keys;
   }
 
   /** Run a script, wrapping Redis and reply parsing errors in StorageFailureError */
@@ -85,9 +90,12 @@ export class TurnwayStore {
     args: ScriptArgs<K>,
   ): Promise<ScriptReply<K>> {
     try {
+      const isAcked = this.replicaAcks > 0 && ACKED_SCRIPTS.has(script);
+      // Refused before sending, so a write that could not be reported never lands in Redis
+      if (isAcked && this.isDetached) throw new Error('Turnway is closed');
       const epoch = this.connectionEpoch;
       const raw = await callScript(this.client, script, keys, args);
-      if (this.replicaAcks > 0 && ACKED_SCRIPTS.has(script)) await this.awaitReplicas(epoch);
+      if (isAcked) await this.awaitReplicas(epoch);
       // The reply shape is fixed by the Lua script, see ScriptContract
       return JSON.parse(raw) as ScriptReply<K>;
     } catch (error) {
@@ -136,6 +144,9 @@ export class TurnwayStore {
 
   private settleAck(waiter: AckWaiter, outcome: number | Error): void {
     if (outcome instanceof Error) return waiter.reject(outcome);
+    if (this.isDetached) {
+      return waiter.reject(new Error('Turnway closed before replicas acknowledged the write'));
+    }
     if (this.connectionEpoch !== waiter.epoch) {
       return waiter.reject(new Error('the connection closed before replicas acknowledged the write'));
     }
@@ -146,7 +157,10 @@ export class TurnwayStore {
   }
 
   private roomKeyArgs(roomId: string): { keys: string[]; prefix: string } {
-    const keys = this.keys(roomId);
+    // Built on every call, not cached: room ids come from callers, and a cache keyed by them
+    // would keep one entry for every id ever passed in, registered or not.
+    // ioredis only prefixes KEYS, so the Lua prefix gets the client prefix applied here
+    const keys = buildRoomKeys(this.keyPrefix, roomId, this.clientKeyPrefix);
     return {
       keys: [keys.seq, keys.waiting, keys.waitingExpiry, keys.active, keys.config, keys.registry],
       prefix: keys.prefix,

@@ -1,8 +1,14 @@
 import { EventEmitter } from 'node:events';
 import type { Redis } from 'ioredis';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { AdmissionRunner } from '../../src/admission/admission-runner';
+import { normalizeSpec } from '../../src/config/spec';
+import { TurnwayRuntime } from '../../src/core/turnway-runtime';
 import { TurnwayStore } from '../../src/core/turnway.store';
 import { StorageFailureError } from '../../src/errors';
+import { RedisConnectionRef } from '../../src/redis/redis-connection';
+import type { ResolvedAdmissionOptions, ResolvedTurnwayOptions } from '../../src/types/options';
+import type { ApplyResult } from '../../src/types/status';
 
 const JOIN_REPLY = JSON.stringify({
   ok: true, state: 'WAITING', passId: 'p1', userId: 'u1', sequence: 1, joinedAt: 1_000,
@@ -154,4 +160,138 @@ describe('replicaAcks', () => {
 
     expect(fake.waits).toHaveLength(0);
   });
+
+  it('removes its close listener on shutdown, and leaves an injected client open', async () => {
+    const fake = fakeClient();
+    const quit = vi.fn();
+    Object.assign(fake.client, { quit });
+    const appListener = (): void => {};
+    fake.client.on('close', appListener);
+
+    // Start and close Turnway on one injected client again and again, as tests or hot reloads do
+    for (let i = 0; i < 12; i += 1) {
+      await runtimeOn(fake, new TurnwayStore(fake.client, 'tw', 1)).stop();
+    }
+
+    // Only Turnway's own listeners come off: the one the app added stays
+    expect(fake.client.listeners('close')).toEqual([appListener]);
+    expect(quit).not.toHaveBeenCalled();
+  });
+
+  it('fails a write still waiting for replicas when Turnway closes', async () => {
+    const fake = fakeClient();
+    const store = new TurnwayStore(fake.client, 'tw', 1);
+    const join = store.join('r', 'u1', 'p1', 0);
+    await settle();
+
+    await runtimeOn(fake, store).stop();
+    // Without the listener a reconnect goes unseen, so a resent WAIT's answer cannot be trusted
+    fake.close();
+    answer(fake, 0, 1);
+
+    await expect(join).rejects.toBeInstanceOf(StorageFailureError);
+  });
+
+  it('refuses a write after Turnway closed, before it reaches Redis', async () => {
+    const fake = fakeClient();
+    const script = vi.fn(async () => JOIN_REPLY);
+    Object.assign(fake.client, { turnway_join: script });
+    const store = new TurnwayStore(fake.client, 'tw', 1);
+    await runtimeOn(fake, store).stop();
+
+    const join = store.join('r', 'u1', 'p1', 0);
+    // Checked before awaiting: a script that did go out would wait on a WAIT nobody answers
+    expect(script).not.toHaveBeenCalled();
+    await expect(join).rejects.toBeInstanceOf(StorageFailureError);
+    // Reads need no replica acknowledgement, so they still work
+    await expect(store.status('r', 10)).resolves.toBeDefined();
+  });
+
+  it.each([
+    ['heartbeat', (store: TurnwayStore) => store.heartbeat('r', 'u1', 'p1', 0)],
+    ['leave', (store: TurnwayStore) => store.leave('r', 'u1', 'p1')],
+    ['promote', (store: TurnwayStore) => store.promote('r', 5, 10)],
+  ])('refuses %s after Turnway closed too', async (name, write) => {
+    const fake = fakeClient();
+    const script = vi.fn(async () => JOIN_REPLY);
+    Object.assign(fake.client, { [`turnway_${name}`]: script });
+    const store = new TurnwayStore(fake.client, 'tw', 1);
+    await runtimeOn(fake, store).stop();
+
+    const call = write(store);
+    expect(script).not.toHaveBeenCalled();
+    await expect(call).rejects.toBeInstanceOf(StorageFailureError);
+  });
+
+  it('keeps writing after close when replica acknowledgement is off', async () => {
+    const fake = fakeClient();
+    const store = new TurnwayStore(fake.client, 'tw', 0);
+    await runtimeOn(fake, store).stop();
+
+    // Nothing waits on a WAIT, so there is no reconnect to miss
+    await expect(store.join('r', 'u1', 'p1', 0)).resolves.toMatchObject({ state: 'WAITING' });
+  });
+
+  it('lets an in-flight admission finish before removing the listener', async () => {
+    const fake = fakeClient();
+    const promote = vi.fn(async () => PROMOTE_REPLY);
+    Object.assign(fake.client, { turnway_promote: promote });
+    const store = new TurnwayStore(fake.client, 'tw', 1);
+    // Only promote goes to the fake client; the rest of the tick is not under test
+    Object.assign(store, { apply: async () => NOOP_APPLY, listRooms: async () => ['r'] });
+    const logger = { debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const runner = new AdmissionRunner(store, SPEC, ADMISSION, logger);
+    const runtime = new TurnwayRuntime(
+      // stop() reads no options, so an empty object is enough for this test
+      {} as ResolvedTurnwayOptions,
+      store,
+      runner,
+      new RedisConnectionRef(fake.client, false),
+      logger,
+    );
+
+    runner.start();
+    await vi.waitFor(() => expect(fake.waits).toHaveLength(1));
+    const stopping = runtime.stop();
+    await settle();
+    // Still waiting for the tick: the listener is in place while promote waits for its WAIT
+    expect(fake.client.listenerCount('close')).toBe(1);
+
+    answer(fake, 0, 1);
+    await stopping;
+
+    expect(promote).toHaveBeenCalledTimes(1);
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(fake.client.listenerCount('close')).toBe(0);
+  });
 });
+
+const PROMOTE_REPLY = JSON.stringify({
+  ok: true, admitted: 1, expired: 0, availableSlots: 0, removed: false,
+});
+
+const NOOP_APPLY: ApplyResult = { applied: false, stale: false, generation: 1, draining: [] };
+
+const SPEC = normalizeSpec({ generation: 1, rooms: { r: { capacity: 1 } } });
+
+const ADMISSION: ResolvedAdmissionOptions = {
+  enabled: true,
+  intervalMs: 1,
+  batchSize: 5,
+  expiryScanLimit: 10,
+  maxBackoffMs: 100,
+};
+
+/** Runtime on an injected client, with a stub admission runner */
+function runtimeOn(fake: FakeClient, store: TurnwayStore): TurnwayRuntime {
+  const runner = { stop: vi.fn(async () => {}) };
+  const silent = { debug() {}, warn() {}, error() {} };
+  return new TurnwayRuntime(
+    // stop() reads no options and only runner.stop(), so the stubs are cast for this test
+    {} as ResolvedTurnwayOptions,
+    store,
+    runner as unknown as AdmissionRunner,
+    new RedisConnectionRef(fake.client, false),
+    silent,
+  );
+}
