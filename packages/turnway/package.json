@@ -37,6 +37,9 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "typesVersions": {
+    "*": { "standalone": ["dist/standalone.d.ts"] }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
