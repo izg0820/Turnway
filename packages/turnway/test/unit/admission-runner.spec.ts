@@ -99,6 +99,30 @@ describe('AdmissionRunner', () => {
     expect(promote.mock.calls.length).toBeLessThan(15);
   });
 
+  it('never retries sooner than the normal interval when maxBackoffMs is below it', async () => {
+    vi.useFakeTimers();
+    try {
+      const promote = vi.fn(async () => {
+        throw new Error('redis is down');
+      });
+      const runner = new AdmissionRunner(
+        fakeStore(promote as never),
+        SPEC,
+        admissionOptions({ intervalMs: 40, maxBackoffMs: 10 }),
+        silentLogger(),
+      );
+
+      runner.start();
+      await vi.advanceTimersByTimeAsync(150);
+      await runner.stop();
+
+      // Runs at 40, 80, and 120 ms. A delay capped at 10 ms would run every 10 ms after the first failure
+      expect(promote).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('waits for the in-flight tick when stopping', async () => {
     let finished = false;
 

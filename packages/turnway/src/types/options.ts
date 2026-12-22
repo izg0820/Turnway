@@ -59,7 +59,10 @@ export interface AdmissionOptions {
    * Admission may also remove expired passes while scanning the queue head.
    */
   expiryScanLimit?: number;
-  /** Upper bound of the backoff interval in ms after repeated failures. Defaults to 30_000 */
+  /**
+   * Upper bound of the backoff interval in ms after repeated failures. The interval never drops
+   * below intervalMs, so a smaller value only turns the backoff off. Defaults to 30_000
+   */
   maxBackoffMs?: number;
 }
 

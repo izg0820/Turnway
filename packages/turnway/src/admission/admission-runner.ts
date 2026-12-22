@@ -161,7 +161,8 @@ export class AdmissionRunner {
     if (this.consecutiveFailures === 0) return this.options.intervalMs;
 
     const backoff = this.options.intervalMs * 2 ** Math.min(this.consecutiveFailures, 10);
-    return Math.min(backoff, this.options.maxBackoffMs);
+    // maxBackoffMs caps the growth, but a cap below the interval must not make retries sooner
+    return Math.max(this.options.intervalMs, Math.min(backoff, this.options.maxBackoffMs));
   }
 }
 
