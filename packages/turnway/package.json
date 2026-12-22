@@ -28,12 +28,12 @@
   "author": "izg0820",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/izg0820/TurnWay.git",
+    "url": "git+https://github.com/izg0820/Turnway.git",
     "directory": "packages/turnway"
   },
-  "homepage": "https://github.com/izg0820/TurnWay#readme",
+  "homepage": "https://github.com/izg0820/Turnway#readme",
   "bugs": {
-    "url": "https://github.com/izg0820/TurnWay/issues"
+    "url": "https://github.com/izg0820/Turnway/issues"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

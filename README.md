@@ -1,6 +1,6 @@
 # Turnway
 
-[![CI](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml/badge.svg)](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/turnway)](https://www.npmjs.com/package/turnway)
+[![CI](https://github.com/izg0820/Turnway/actions/workflows/ci.yml/badge.svg)](https://github.com/izg0820/Turnway/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/turnway)](https://www.npmjs.com/package/turnway)
 
 English | [한국어](https://github.com/izg0820/Turnway/blob/main/README.ko.md)
 
@@ -272,7 +272,7 @@ calls per second at p99 9.5 ms, saturating near 50,000. See
 - Performance and Redis failures were measured only locally. Treat the default timings as starting
   points.
 - Turnway is at 0.x, so a minor release may change the API. Pin the version and check the
-  [changelog](https://github.com/izg0820/TurnWay/blob/main/CHANGELOG.md) before upgrading.
+  [changelog](https://github.com/izg0820/Turnway/blob/main/CHANGELOG.md) before upgrading.
 
 ## Demo
 

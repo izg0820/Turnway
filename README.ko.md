@@ -1,6 +1,6 @@
 # Turnway
 
-[![CI](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml/badge.svg)](https://github.com/izg0820/TurnWay/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/turnway)](https://www.npmjs.com/package/turnway)
+[![CI](https://github.com/izg0820/Turnway/actions/workflows/ci.yml/badge.svg)](https://github.com/izg0820/Turnway/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/turnway)](https://www.npmjs.com/package/turnway)
 
 [English](https://github.com/izg0820/Turnway/blob/main/README.md) | 한국어
 
@@ -276,7 +276,7 @@ p99 9.5 ms로 처리했고 초당 5만 건 근처에서 한계에 닿았습니�
   있을 수 있어서입니다.
 - 성능과 Redis 장애 상황은 로컬에서만 측정했습니다. 기본 시간 값은 상황에 맞게 조정하세요.
 - 아직 0.x 버전이라 마이너 버전에서도 API가 바뀔 수 있습니다. 버전을 고정해 두고, 올리기 전에
-  [변경 내역](https://github.com/izg0820/TurnWay/blob/main/CHANGELOG.md)을 확인하세요.
+  [변경 내역](https://github.com/izg0820/Turnway/blob/main/CHANGELOG.md)을 확인하세요.
 
 ## 데모
 
