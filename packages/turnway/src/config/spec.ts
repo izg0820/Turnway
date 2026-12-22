@@ -158,7 +158,8 @@ export function loadSpecFile(path: string): ResolvedSpec {
 
   let parsed: unknown;
   try {
-    parsed = parse(text);
+    // Keys stay as written: unquoted 007 or True would otherwise load as room "7" or "true"
+    parsed = parse(text, { stringKeys: true });
   } catch (error) {
     // The yaml parser message carries the line and column
     const cause = errorMessage(error);

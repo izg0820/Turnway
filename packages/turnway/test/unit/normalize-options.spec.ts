@@ -120,6 +120,28 @@ describe('loadSpecFile', () => {
     });
   });
 
+  it('keeps room ids as written, even ones YAML would read as numbers or booleans', () => {
+    const path = file(
+      'numeric-ids.yaml',
+      [
+        'generation: 1',
+        'rooms:',
+        '  007:',
+        '    capacity: 1',
+        '  1e3:',
+        '    capacity: 2',
+        '  True:',
+        '    capacity: 3',
+        '',
+      ].join('\n'),
+    );
+
+    const spec = loadSpecFile(path);
+
+    expect([...spec.rooms.keys()]).toEqual(['007', '1e3', 'True']);
+    expect(spec.rooms.get('007')?.capacity).toBe(1);
+  });
+
   it('reports the line of a YAML syntax error', () => {
     const path = file('broken.yaml', ['generation: 1', 'rooms:', '  a: [capacity: 1', ''].join('\n'));
 
